@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% set pagina = 'panel' %}
+{% block titulo %}Hoy{% endblock %}
+{% block cuerpo %}
+<h1>Hoy, {{ hoy.strftime('%d/%m/%Y') }}</h1>
+<p class="sub">Lo que necesitas ver al abrir la agencia.</p>
+
+<div class="tarjetas">
+  <div class="t"><div class="n">{{ de_hoy|length }}</div><div class="l">Citas de hoy</div></div>
+  <div class="t"><div class="n">{{ proximas }}</div><div class="l">Citas próximas</div></div>
+  <div class="t"><div class="n">{{ stock.disp }}</div><div class="l">Unidades disponibles</div></div>
+  <div class="t"><div class="n">{{ stock.apart }}</div><div class="l">Apartadas</div></div>
+</div>
+
+<h2>Citas de hoy</h2>
+{% for c in de_hoy %}
+<form class="oculto" id="h{{ c.codigo }}" method="post" action="/citas/{{ c.codigo }}/cancelar"></form>
+{% endfor %}
+<div class="caja">
+  {% if de_hoy %}
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="0" data-tabla-buscar="no">
+    <thead><tr><th>Hora</th><th>Cliente</th><th>Teléfono</th><th>Interés</th><th>Código</th>
+               <th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for c in de_hoy %}
+      <tr>
+        <td class="num" data-orden="{{ c.inicio.isoformat() }}"><strong>{{ c.inicio.strftime('%H:%M') }}</strong></td>
+        <td>{{ c.nombre }}</td>
+        <td class="num mono">{{ c.telefono }}</td>
+        <td>{{ c.modelo or '—' }} {{ c.version or '' }}</td>
+        <td><code>{{ c.codigo }}</code></td>
+        <td><button class="peligro" type="submit" form="h{{ c.codigo }}"
+                    onclick="return confirm('¿Cancelar la cita de {{ c.nombre }} a las {{ c.inicio.strftime('%H:%M') }}?')">Cancelar</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="vacio">No hay citas para hoy.</div>
+  {% endif %}
+</div>
+{% endblock %}

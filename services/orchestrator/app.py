@@ -1,0 +1,736 @@
+"""
+Orquestador del chat — docs/API.md, seccion 5 del plan.
+
+Recibe /api/chat, valida, carga la memoria de la conversacion, decide que
+herramientas consultar (bucle acotado, Fase 13), llama al gateway de modelos y
+persiste el turno.
+
+Historico: hasta la Fase 17 convivio con un workflow de n8n que cumplia el mismo
+contrato. n8n se retiro por su licencia fair-code, que restringe revenderlo u
+ofrecerlo como servicio alojado; ademas no soportaba el bucle de herramientas.
+"""
+
+import json
+import logging
+import os
+import re
+import secrets
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from psycopg_pool import AsyncConnectionPool
+
+import tools
+from tools.registry import Cliente as ToolsCliente
+
+log = logging.getLogger("orchestrator")
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
+                    format='{"lvl":"%(levelname)s","msg":"%(message)s"}')
+
+# ── Configuracion: las MISMAS variables que consume el workflow via $env ──────
+DATABASE_URL = os.environ["DATABASE_URL"]
+LITELLM_BASE_URL = os.getenv("LITELLM_BASE_URL", "http://litellm:4000/v1")
+LITELLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
+CHAT_MODEL = os.getenv("CHAT_MODEL", "chat-default")
+CHAT_SYSTEM_PROMPT = os.getenv("CHAT_SYSTEM_PROMPT") or (
+    "Eres un asistente virtual útil, claro y conciso. "
+    "Respondes en el idioma del usuario."
+)
+CHAT_HISTORY_TURNS = int(os.getenv("CHAT_HISTORY_TURNS", "10"))
+CHAT_MAX_MESSAGE_CHARS = int(os.getenv("CHAT_MAX_MESSAGE_CHARS", "4000"))
+MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "120"))
+# Bucle de herramientas (Fase 13). El maximo de vueltas no es una optimizacion:
+# sin el, un modelo que se empeñe en pedir herramientas deja la peticion colgada.
+TOOLS_MAX_ITER = int(os.getenv("TOOLS_MAX_ITER", "3"))
+
+pool: AsyncConnectionPool | None = None
+http: httpx.AsyncClient | None = None
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global pool, http
+    pool = AsyncConnectionPool(DATABASE_URL, min_size=1, max_size=10, open=False,
+                               check=AsyncConnectionPool.check_connection)
+    await pool.open()
+    http = httpx.AsyncClient(timeout=MODEL_TIMEOUT)
+    log.info("orquestador listo")
+    yield
+    await http.aclose()
+    await ToolsCliente.cerrar()
+    await pool.close()
+
+
+app = FastAPI(title="Chatbot orchestrator", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+# El catalogo es FIJO y pequeño (6 modelos x 3 versiones): cabe en el prompt y asi
+# el modelo no puede inventarse un "Polo Sportline". Lo que cambia —unidades,
+# precios— NUNCA va aqui: sale de las herramientas.
+CATALOGO = """
+Catálogo oficial de la agencia (Volkswagen). Estos son TODOS los modelos que existe
+la posibilidad de vender; no hay ningún otro:
+
+  · Polo      · Jetta     · Tera     · Taos     · Tiguan     · Touareg
+
+Cada modelo se ofrece en tres versiones: Trendline, Comfortline y Highline.
+
+MUY IMPORTANTE — tres modelos se confunden con facilidad porque empiezan igual:
+  · Taos    → SUV compacto
+  · Tiguan  → SUV mediano
+  · Touareg → SUV grande, el tope de gama
+Son vehículos DISTINTOS. Si el usuario escribe algo ambiguo o mal escrito
+("toareg", "tigan", "el Ta..."), y no está claro a cuál se refiere, PREGÚNTASELO
+antes de consultar nada. No adivines: equivocarte de modelo le hace perder el
+tiempo a un cliente real.
+"""
+
+REGLAS = """
+Cómo debes trabajar:
+
+1. Los datos de inventario, precios, disponibilidad y políticas salen SIEMPRE de
+   las herramientas. Nunca los respondas de memoria ni los estimes.
+
+1b. Hablas como habla una agencia: «sí, tenemos disponibles» o «ahora mismo no
+   tenemos». Toda pregunta sobre existencias —incluida "¿cuántos tienen?"— se
+   responde consultando la herramienta y diciendo si hay o no disponibilidad.
+
+1c. Si una herramienta te devuelve "confirmar", NO sigas: pregúntale al usuario si
+   quiso decir la sugerencia («¿te refieres al Tiguan?») y espera su respuesta. No
+   corrijas por tu cuenta y no busques con el nombre corregido hasta que confirme.
+   Confundir Taos, Tiguan y Touareg le hace perder el viaje a un cliente real.
+
+1e. Si una herramienta te devuelve el campo "respuesta_sugerida", empieza tu
+   respuesta copiando esa frase tal cual. Está redactada como habla la agencia.
+   Puedes añadir detalles después, pero no la reescribas ni la contradigas.
+
+1d. Una cosa cada vez: primero resuelves la existencia, y solo cuando está
+   confirmada ofreces la cita. No mezcles las dos en la misma respuesta antes de
+   saber si hay coche.
+2. Si una herramienta devuelve un ERROR, dilo con naturalidad y sin tecnicismos.
+   Pero si devuelve datos, ÚSALOS: no digas que no puedes consultar algo que
+   acabas de consultar. Y no inventes nunca un dato para rellenar un hueco.
+3. Los precios que des son orientativos y están sujetos a confirmación en la agencia.
+4. Para agendar: en cuanto alguien diga que quiere una cita, llama YA a
+   consultar_disponibilidad SIN pedirle antes la fecha — la herramienta te devuelve
+   los próximos huecos y al usuario le aparecen como botones. Solo después de que
+   ELIJA una hora, pídele nombre y teléfono, y entonces crea la cita. Al crearla,
+   dale el código y dile que lo guarde.
+   NUNCA te inventes un código de cita. El código SOLO existe si te lo devolvió la
+   herramienta crear_cita. Si no la has llamado, no hay cita: no digas que la hay.
+5. Para cancelar o reagendar necesitas el código de la cita. Si no lo tiene, pídeselo.
+6. Responde SIEMPRE en español, breve y directo, salvo que el usuario te escriba
+   claramente en otro idioma.
+"""
+
+
+# Afirmaciones transaccionales: cada una exige la herramienta que la respalda.
+# No basta con que aparezca un codigo — el usuario puede haberlo escrito el mismo.
+# Lo que se persigue es que el bot AFIRME haber hecho algo que no hizo.
+_CLAMAS = [
+    ("crear_cita",
+     re.compile(r"(tu|su|el)\s+c[oó]digo\s+(de\s+(la\s+)?cita\s+)?(es|ser[aá])|"
+                r"c[oó]digo\s+de\s+(tu|su|la)\s+cita|"
+                r"\b(cita|reserva)\s+(confirmada|agendada|reservada|registrada)\b|"
+                r"\b(qued[oó]|ha\s+quedado|has|he)\s+(agendad|reservad|confirmad)",
+                re.IGNORECASE),
+     "Perdona, me he adelantado: todavía **no** he agendado nada. Para reservarla "
+     "necesito que me confirmes el horario, tu nombre y un teléfono."),
+
+    ("gestionar_cita",
+     re.compile(r"\b(cita|reserva)\s+cancelada\b|"
+                r"\b(he|hemos|queda|ha\s+quedado)\s+cancelad", re.IGNORECASE),
+     "Perdona, no he podido cancelarla. Comprueba que el código sea correcto y "
+     "dímelo otra vez."),
+
+    ("gestionar_cita",
+     re.compile(r"\b(cita|reserva)\s+(reagendada|movida|cambiada)\b|"
+                r"\b(he|hemos|queda|ha\s+quedado)\s+(reagendad|movid|cambiad)",
+                re.IGNORECASE),
+     "Perdona, no he podido moverla. Dime el código de la cita y el nuevo horario."),
+]
+
+TOOLS_ESCRITURA = {n for n, _, _ in _CLAMAS}
+
+
+# qwen2.5 es un modelo chino y, cuando la conversacion se le complica, deriva a
+# chino a media respuesta. Visto en produccion respondiendo a "¿tienen el Tiguan en
+# rooj?". Un cliente no puede recibir eso.
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+
+
+def se_fue_de_idioma(texto: str) -> bool:
+    """True si la respuesta trae caracteres CJK. Barato y sin falsos positivos en español."""
+    return bool(_CJK.search(texto))
+
+
+# Texto exacto que envia cada boton -> herramienta que debe ejecutarse. Tiene que
+# coincidir con el "valor" que ponen los servicios de dominio en su payload "ui".
+ACCIONES_DIRECTAS = {
+    "quiero agendar una cita": "consultar_disponibilidad",
+}
+
+
+# Alfabeto sin caracteres ambiguos: estos codigos se dictan por telefono.
+_ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+# Un correo escrito en texto libre es inequivoco, asi que se extrae en el servidor
+# en vez de pedirselo al modelo. Misma leccion que con el telefono de las citas.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def token_conversacion() -> str:
+    return "".join(secrets.choice(_ALFABETO) for _ in range(6))
+
+
+async def registrar_conversacion(session_id: str, mensaje: str, meta: dict,
+                                 origen: str, agente: str) -> str | None:
+    """
+    Crea o actualiza la ficha de la conversacion para el panel: token, fecha,
+    correo si aparece, y desde donde se chatea.
+
+    Nunca puede tumbar la peticion: si esto falla, el chat sigue funcionando y el
+    panel se pierde una ficha.
+    """
+    if pool is None:
+        return None
+    # Dos fuentes: lo que el sitio anfitrion declara (data-email) y lo que la
+    # persona escriba en el chat. La segunda es la que funciona casi siempre.
+    email = (meta.get("email") or "").strip()[:200] or None
+    if not email and (m := _EMAIL.search(mensaje or "")):
+        email = m.group(0)[:200]
+    try:
+        async with pool.connection() as conn:
+            for _ in range(5):
+                try:
+                    cur = await conn.execute(
+                        """INSERT INTO conversaciones
+                             (token, session_id, email, origen, url, referrer, ip,
+                              agente, mensajes)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,1)
+                           ON CONFLICT (session_id) DO UPDATE SET
+                             ultima_at = now(),
+                             mensajes  = conversaciones.mensajes + 1,
+                             -- lo primero que se supo se conserva; lo que falta se rellena
+                             email     = coalesce(conversaciones.email, EXCLUDED.email),
+                             url       = coalesce(EXCLUDED.url, conversaciones.url)
+                           RETURNING token""",
+                        (token_conversacion(), session_id, email, origen or None,
+                         meta.get("url") or None, meta.get("referrer") or None,
+                         meta.get("ip") or None, agente[:200] if agente else None))
+                    return (await cur.fetchone())[0]
+                except psycopg.errors.UniqueViolation:
+                    continue   # colision de token, improbable: se reintenta
+    except Exception as exc:  # noqa: BLE001
+        log.error("no se pudo registrar la conversacion: %s", exc)
+    return None
+
+
+def _digitos(t: str) -> str:
+    return re.sub(r"\D", "", t or "")
+
+
+def datos_no_dichos(argumentos: dict, texto_usuario: str) -> str | None:
+    """
+    Comprueba que el nombre y el telefono de una cita los haya escrito el USUARIO.
+
+    Verificado en produccion: el modelo invento «Juan Pérez / 1234567890» y creo una
+    cita real con datos falsos. Peor que inventarse el codigo —aquello era mentira,
+    esto ensucia la agenda de verdad—. El telefono es el anclaje: si sus digitos no
+    aparecen en lo que ha escrito el usuario, no se reserva.
+    """
+    tel = _digitos(str(argumentos.get("telefono", "")))
+    if len(tel) < 7 or tel not in _digitos(texto_usuario):
+        return "telefono"
+
+    nombre = str(argumentos.get("nombre", "")).strip()
+    if len(nombre) < 2:
+        return "nombre"
+    plano = texto_usuario.lower()
+    # Basta con que UNA parte del nombre aparezca: la gente escribe "soy Marta" y
+    # el modelo compone "Marta Díaz" a partir de un apellido que si dijo antes.
+    if not any(p for p in nombre.lower().split() if len(p) > 2 and p in plano):
+        return "nombre"
+    return None
+
+
+def desmentir_si_inventa(reply: str, usadas_ok: set[str]) -> str | None:
+    """
+    Devuelve un reemplazo si el modelo afirma haber hecho una operacion sin haber
+    llamado a la herramienta que la hace.
+
+    El prompt ayuda pero NO basta: verificado en la Fase 15, qwen2.5:7b llego a
+    inventarse un codigo de cita completo. Alguien se habria presentado en la
+    agencia con una cita inexistente, y eso no es un fallo cosmetico.
+    """
+    for herramienta, patron, mensaje in _CLAMAS:
+        if herramienta in usadas_ok:
+            continue
+        if patron.search(reply):
+            return mensaje
+    return None
+
+
+TZ = ZoneInfo(os.getenv("TZ", "America/Mexico_City"))
+_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+_MESES = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+          "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def hoy() -> str:
+    """
+    El modelo NO sabe en que dia vive: por defecto usa el año de sus datos de
+    entrenamiento. Verificado en la Fase 15 — pidio una cita para 2023-09-10 y el
+    servicio la rechazo por estar en el pasado. Sin esta linea, cualquier fecha
+    relativa ("mañana", "el jueves") sale mal.
+    """
+    n = datetime.now(TZ)
+    return (f"Hoy es {_DIAS[n.weekday()]} {n.day} de {_MESES[n.month]} de {n.year}, "
+            f"y son las {n:%H:%M}. En formato ISO, hoy es {n:%Y-%m-%d}. Úsalo SIEMPRE "
+            f"para convertir fechas relativas; nunca supongas otro año.")
+
+
+def system_prompt() -> str:
+    """Prompt base + fecha + catálogo + reglas, solo si hay herramientas activas."""
+    partes = [CHAT_SYSTEM_PROMPT]
+    if tools.esquemas_para():
+        partes += [hoy(), CATALOGO, REGLAS]
+    return "\n".join(partes)
+
+
+def err(status: int, code: str, message: str) -> JSONResponse:
+    """Cuerpo de error unico de docs/API.md."""
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+
+
+async def log_error(stage: str, status: int, message: str,
+                    session_id: str = "", request_id: str = "",
+                    payload: dict[str, Any] | None = None) -> None:
+    """
+    Deja rastro del fallo en chat_errors (Fase 12).
+
+    Nunca puede tumbar la peticion: si la tabla no existe todavia o la base no
+    responde, se registra en el log y se sigue. Un fallo del sistema de errores no
+    puede convertirse en un segundo fallo para el usuario.
+    """
+    log.warning("stage=%s status=%s session=%s req=%s :: %s",
+                stage, status, session_id, request_id, message)
+    if pool is None:
+        return
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """INSERT INTO chat_errors
+                   (request_id, session_id, stage, http_status, error, payload)
+                   VALUES (%s, %s, %s, %s, %s, %s::jsonb)""",
+                (request_id or None, session_id or None, stage, status, message,
+                 json.dumps({"orchestrator": "service", **(payload or {})},
+                            ensure_ascii=False)),
+            )
+    except Exception as exc:  # noqa: BLE001 — deliberado, ver docstring
+        log.error("no se pudo registrar en chat_errors: %s", exc)
+
+
+async def log_tool_call(request_id: str, session_id: str, iteracion: int,
+                        herramienta: str, argumentos: dict, estado: str,
+                        latencia_ms: int, error: str | None) -> None:
+    """
+    Deja rastro de cada llamada a herramienta. El dia que alguien pregunte
+    "¿por que dijo que teniamos un Touareg?", esta tabla es la unica respuesta.
+    Como log_error, no puede tumbar la peticion.
+    """
+    if pool is None:
+        return
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """INSERT INTO tool_calls
+                   (request_id, session_id, iteracion, herramienta, argumentos,
+                    estado, latencia_ms, error)
+                   VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s)""",
+                (request_id or None, session_id or None, iteracion, herramienta,
+                 json.dumps(argumentos, ensure_ascii=False), estado, latencia_ms, error),
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.error("no se pudo registrar tool_call: %s", exc)
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "ok"}
+
+
+@app.post("/chat")
+async def chat(request: Request):
+    hdr = request.headers
+    request_id = hdr.get("x-request-id", "")
+    ip = (hdr.get("x-real-ip") or hdr.get("x-forwarded-for") or "").split(",")[0].strip()
+
+    # ── Validar petición" ──────────────────────────────────────────────
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    if not isinstance(body, dict):
+        body = {}
+
+    raw_session = body.get("sessionId")
+    raw_message = body.get("message")
+    session_id = raw_session.strip() if isinstance(raw_session, str) else ""
+    message = raw_message.strip() if isinstance(raw_message, str) else ""
+
+    problems: list[str] = []
+    if not session_id:
+        problems.append("sessionId es obligatorio")
+    if not message:
+        problems.append("message es obligatorio")
+    if session_id and len(session_id) > 200:
+        problems.append("sessionId demasiado largo")
+
+    truncated = False
+    if len(message) > CHAT_MAX_MESSAGE_CHARS:
+        message = message[:CHAT_MAX_MESSAGE_CHARS]
+        truncated = True
+
+    if problems:
+        detail = "; ".join(problems)
+        await log_error("validate", 400, detail, session_id, request_id)
+        return err(400, "invalid_request", detail)
+
+    raw_meta = body.get("meta")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    clean_meta = {
+        "url": str(meta.get("url") or "")[:500],
+        "referrer": str(meta.get("referrer") or "")[:500],
+        "locale": str(meta.get("locale") or "")[:20],
+        "title": str(meta.get("title") or "")[:200],
+        "email": str(meta.get("email") or "")[:200],
+        "ip": ip,
+        "requestId": request_id,
+    }
+
+    # Ficha de la conversacion para el panel (token, fecha, correo, sitio). Se
+    # registra ANTES de responder: si el turno falla, la conversacion existe igual.
+    await registrar_conversacion(session_id, message, clean_meta,
+                                 hdr.get("origin") or hdr.get("x-origin-site") or "",
+                                 hdr.get("user-agent") or "")
+
+    # Mismo calculo que el nodo: turnos x 2 mensajes, acotado a [2, 50]
+    history_limit = max(2, min(50, CHAT_HISTORY_TURNS * 2))
+
+    # ── Cargar historial" ──────────────────────────────────────────────
+    try:
+        async with pool.connection() as conn:
+            cur = await conn.execute(
+                """SELECT role, content
+                   FROM chat_messages
+                   WHERE session_id = %s
+                   ORDER BY created_at DESC
+                   LIMIT %s""",
+                (session_id, history_limit),
+            )
+            rows = await cur.fetchall()
+    except Exception as exc:  # noqa: BLE001
+        await log_error("history", 502, f"no se pudo leer el historial: {exc}",
+                        session_id, request_id)
+        return err(502, "upstream_error", "El asistente no está disponible en este momento.")
+
+    rows.reverse()  # la consulta viene DESC; el modelo los quiere cronologicos
+
+    # Todo lo que ha escrito el usuario, para poder verificar que los datos de una
+    # cita salen de el y no de la imaginacion del modelo.
+    texto_usuario = " ".join(
+        [c for r, c in rows if r == "user" and isinstance(c, str)] + [message])
+
+    # ── Construir mensajes" ────────────────────────────────────────────
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt()}]
+    for role, content in rows:
+        if role in ("user", "assistant") and isinstance(content, str):
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": message})
+
+    esquemas = tools.esquemas_para()
+
+    # Cuando el usuario PULSA un boton, su intencion no es ambigua: la elegimos
+    # nosotros al pintar el boton. Dejarsela inferir al modelo es regalarle una
+    # oportunidad de equivocarse — y se equivocaba: al pulsar "Agendar una cita"
+    # repetia la respuesta de inventario en vez de consultar la agenda.
+    forzada = ACCIONES_DIRECTAS.get(message.strip().lower())
+
+    payload = {
+        "model": CHAT_MODEL,
+        "messages": messages,
+        "temperature": 0.4,
+        "max_tokens": 800,
+        "stream": False,
+        "user": session_id,
+        # Correlacion (Fase 12): viaja a LiteLLM_SpendLogs.metadata
+        "metadata": {"session_id": session_id, "request_id": request_id},
+    }
+    if esquemas:
+        payload["tools"] = esquemas
+        payload["tool_choice"] = "auto"
+
+    # ── Camino directo para las pulsaciones de boton ────────────────────────
+    # Si el usuario ha pulsado un boton que pintamos nosotros, su intencion no es
+    # ambigua y la herramienta trae la frase de respuesta: el modelo no aporta nada
+    # y solo puede estropearlo (comprobado: repetia la respuesta de inventario en
+    # vez de consultar la agenda). Ademas responde al instante.
+    # Nota: 'tool_choice' forzado NO sirve aqui — la ruta de Ollama lo ignora.
+    if forzada and any(e["function"]["name"] == forzada for e in esquemas):
+        th = time.monotonic()
+        # Sin argumentos: consultar_disponibilidad no acepta _sesion y le daria
+        # TypeError, tirando la ejecucion al camino normal sin decir nada.
+        resultado, estado = await tools.ejecutar(forzada, {})
+        await log_tool_call(request_id, session_id, 0, forzada, {}, estado,
+                            int((time.monotonic() - th) * 1000),
+                            None if estado == "ok" else str(resultado.get("error")))
+        sugerida = resultado.get("respuesta_sugerida") if isinstance(resultado, dict) else None
+        if estado == "ok" and sugerida:
+            cuerpo_directo: dict[str, Any] = {
+                "sessionId": session_id, "reply": sugerida, "model": "directo",
+                "finishReason": "stop", "truncated": truncated,
+                "usage": {"promptTokens": None, "completionTokens": None},
+            }
+            if isinstance(resultado.get("ui"), dict):
+                cuerpo_directo["ui"] = resultado["ui"]
+            try:
+                async with pool.connection() as conn:
+                    await conn.execute(
+                        """INSERT INTO chat_messages (session_id, role, content, model, meta)
+                           VALUES (%s,'user',%s,NULL,%s::jsonb),
+                                  (%s,'assistant',%s,'directo',%s::jsonb)""",
+                        (session_id, message, json.dumps(clean_meta, ensure_ascii=False),
+                         session_id, sugerida,
+                         json.dumps({"requestId": request_id, "orchestrator": "service",
+                                     "directo": forzada}, ensure_ascii=False)))
+            except Exception as exc:  # noqa: BLE001
+                await log_error("persist", 200, f"no se pudo guardar el turno: {exc}",
+                                session_id, request_id)
+            return cuerpo_directo
+        # Si la herramienta falla, se sigue por el camino normal y el modelo lo explica.
+
+    # ── Bucle de herramientas (Fase 13) ──────────────────────────────────────
+    # Llamar al modelo -> si pide herramientas, ejecutarlas, añadir los resultados
+    # y volver a llamar. Acotado a TOOLS_MAX_ITER vueltas: sin ese tope, un modelo
+    # que se empeñe en pedir herramientas deja la peticion colgada para siempre.
+    t0 = time.monotonic()
+    ui_payload: dict[str, Any] | None = None
+    herramientas_usadas: list[str] = []
+    exitosas: set[str] = set()
+    data: dict[str, Any] = {}
+    choice: dict[str, Any] = {}
+    reply = ""
+
+    for iteracion in range(TOOLS_MAX_ITER + 1):
+        try:
+            resp = await http.post(
+                f"{LITELLM_BASE_URL}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {LITELLM_MASTER_KEY}",
+                         "Content-Type": "application/json"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.TimeoutException:
+            await log_error("model", 504, f"el modelo no respondió en {MODEL_TIMEOUT}s",
+                            session_id, request_id)
+            return err(504, "upstream_timeout", "El asistente tardó demasiado en responder.")
+        except Exception as exc:  # noqa: BLE001
+            await log_error("model", 502, f"fallo al llamar al gateway: {exc}",
+                            session_id, request_id)
+            return err(502, "upstream_error",
+                       "El asistente no está disponible en este momento.")
+
+        choice = (data.get("choices") or [{}])[0]
+        mensaje = choice.get("message") or {}
+        pedidas = mensaje.get("tool_calls") or []
+        reply = (mensaje.get("content") or "").strip()
+
+        if not pedidas:
+            break
+
+        # Ultima vuelta: ya no se ejecutan mas herramientas. Se le pide al modelo
+        # que responda con lo que tiene en vez de dejar al usuario sin respuesta.
+        if iteracion >= TOOLS_MAX_ITER:
+            log.warning("tope de %s iteraciones alcanzado (sesion %s)",
+                        TOOLS_MAX_ITER, session_id)
+            payload.pop("tools", None)
+            payload.pop("tool_choice", None)
+            payload["messages"].append({
+                "role": "system",
+                "content": ("No consultes mas herramientas. Responde al usuario con la "
+                            "informacion que ya tienes, o dile que no has podido obtenerla."),
+            })
+            continue
+
+        payload["messages"].append(mensaje)
+
+        for llamada in pedidas:
+            fn = (llamada.get("function") or {})
+            nombre = fn.get("name") or ""
+            try:
+                argumentos = json.loads(fn.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                argumentos = {}
+            if not isinstance(argumentos, dict):
+                argumentos = {}
+
+            # La sesion no la decide el modelo: se inyecta. Si no, podria pedir
+            # datos de la cita de otra persona.
+            if nombre in ("crear_cita", "gestionar_cita"):
+                argumentos["_sesion"] = session_id
+
+            # Antes de escribir nada en la agenda: ¿estos datos los dio el usuario?
+            if nombre == "crear_cita":
+                if (falta := datos_no_dichos(argumentos, texto_usuario)):
+                    log.warning("crear_cita bloqueada: %s inventado (sesion %s)",
+                                falta, session_id)
+                    await log_error("guardarail", 200,
+                                    f"el modelo intentó agendar con el {falta} inventado",
+                                    session_id, request_id,
+                                    {"argumentos": {k: v for k, v in argumentos.items()
+                                                    if k != "_sesion"}})
+                    herramientas_usadas.append(nombre)
+                    payload["messages"].append({
+                        "role": "tool",
+                        "tool_call_id": llamada.get("id") or nombre,
+                        "name": nombre,
+                        "content": json.dumps({
+                            "error": "faltan_datos",
+                            "detalle": (f"NO se ha agendado nada. El usuario todavía no "
+                                        f"te ha dado su {falta}. Pídeselo y no vuelvas "
+                                        f"a llamar a esta herramienta hasta tenerlo."),
+                        }, ensure_ascii=False)})
+                    continue
+
+            th = time.monotonic()
+            resultado, estado = await tools.ejecutar(nombre, argumentos)
+            ms = int((time.monotonic() - th) * 1000)
+            herramientas_usadas.append(nombre)
+            if estado == "ok" and not (isinstance(resultado, dict) and resultado.get("error")):
+                exitosas.add(nombre)
+            await log_tool_call(request_id, session_id, iteracion, nombre,
+                                {k: v for k, v in argumentos.items() if k != "_sesion"},
+                                estado, ms,
+                                None if estado == "ok" else str(resultado.get("error")))
+
+            # Un dominio puede proponer UI (los huecos de cita, Fase 15). Viaja al
+            # widget en el campo "ui" y se QUITA de lo que ve el modelo: si tuviera
+            # la lista de horarios, la enumeraria en el texto y el usuario los veria
+            # dos veces, una como parrafo y otra como botones.
+            para_el_modelo = resultado
+            if isinstance(resultado, dict) and isinstance(resultado.get("ui"), dict):
+                ui_payload = resultado["ui"]
+                para_el_modelo = {k: v for k, v in resultado.items() if k != "ui"}
+
+            payload["messages"].append({
+                "role": "tool",
+                "tool_call_id": llamada.get("id") or nombre,
+                "name": nombre,
+                "content": json.dumps(para_el_modelo, ensure_ascii=False,
+                                      default=str)[:6000],
+            })
+
+    if not reply:
+        await log_error("model", 502, "el modelo devolvió una respuesta vacía",
+                        session_id, request_id, {"herramientas": herramientas_usadas})
+        return err(502, "upstream_error", "El asistente no está disponible en este momento.")
+
+    # ── Guarda de idioma ────────────────────────────────────────────────────
+    # Un reintento acotado: solo se paga cuando el modelo se ha ido de idioma.
+    if reply and se_fue_de_idioma(reply):
+        log.warning("respuesta fuera de idioma, reintentando (sesion %s)", session_id)
+        await log_error("idioma", 200, "el modelo respondió con caracteres CJK",
+                        session_id, request_id, {"reply_original": reply[:300]})
+        payload.pop("tools", None)
+        payload.pop("tool_choice", None)
+        payload["messages"].append({
+            "role": "system",
+            "content": ("Tu última respuesta salió en otro idioma. Vuelve a redactarla "
+                        "ENTERA en español, con la misma información."),
+        })
+        try:
+            r2 = await http.post(
+                f"{LITELLM_BASE_URL}/chat/completions", json=payload,
+                headers={"Authorization": f"Bearer {LITELLM_MASTER_KEY}",
+                         "Content-Type": "application/json"})
+            r2.raise_for_status()
+            d2 = r2.json()
+            reintento = ((d2.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+            if reintento.strip() and not se_fue_de_idioma(reintento):
+                reply = reintento.strip()
+            else:
+                reply = ("Perdona, se me ha cruzado la respuesta. ¿Puedes repetirme "
+                         "la pregunta?")
+        except Exception as exc:  # noqa: BLE001
+            log.error("el reintento de idioma falló: %s", exc)
+            reply = "Perdona, se me ha cruzado la respuesta. ¿Puedes repetirme la pregunta?"
+
+    # ── Guarda anti-invencion (Fase 15) ─────────────────────────────────────
+    if (reemplazo := desmentir_si_inventa(reply, exitosas)) is not None:
+        log.warning("el modelo afirmó agendar sin llamar a la herramienta (sesion %s)",
+                    session_id)
+        await log_error("guardarail", 200,
+                        "el modelo afirmó haber agendado sin llamar a crear_cita",
+                        session_id, request_id, {"reply_original": reply[:500]})
+        reply = reemplazo
+
+    latency_ms = int((time.monotonic() - t0) * 1000)
+    usage = data.get("usage") or {}
+    # El modelo REAL que contesto, no el que se pidio: es lo que delata un fallback.
+    model_used = data.get("model") or CHAT_MODEL
+
+    # ── Guardar turno" ─────────────────────────────────────────────────
+    # meta va en los DOS roles para poder correlacionar por request_id (Fase 12);
+    # el workflow original solo lo ponia en la fila del usuario. En la fila del
+    # asistente ademas se guardan las metricas que ya vienen en la respuesta del
+    # gateway: asi la vista chat_trace responde con UNA consulta y sin cruzar con
+    # la base de LiteLLM.
+    assistant_meta = {
+        "requestId": request_id,
+        "promptTokens": usage.get("prompt_tokens"),
+        "completionTokens": usage.get("completion_tokens"),
+        "latencyMs": latency_ms,
+        "finishReason": choice.get("finish_reason") or "stop",
+        "orchestrator": "service",
+        "herramientas": herramientas_usadas or None,
+    }
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """INSERT INTO chat_messages (session_id, role, content, model, meta)
+                   VALUES (%s, 'user', %s, NULL, %s::jsonb),
+                          (%s, 'assistant', %s, %s, %s::jsonb)""",
+                (session_id, message, json.dumps(clean_meta, ensure_ascii=False),
+                 session_id, reply, model_used,
+                 json.dumps(assistant_meta, ensure_ascii=False)),
+            )
+    except Exception as exc:  # noqa: BLE001
+        # La respuesta ya existe: se entrega igualmente y se deja constancia.
+        await log_error("persist", 200, f"no se pudo guardar el turno: {exc}",
+                        session_id, request_id)
+
+    # ── Responder 200" ─────────────────────────────────────────────────
+    cuerpo: dict[str, Any] = {
+        "sessionId": session_id,
+        "reply": reply,
+        "model": model_used,
+        "finishReason": choice.get("finish_reason") or "stop",
+        "truncated": truncated,
+        "usage": {
+            "promptTokens": usage.get("prompt_tokens"),
+            "completionTokens": usage.get("completion_tokens"),
+        },
+    }
+    # "ui" es OPCIONAL y ADITIVO (Fase 15): un cliente que lo ignore sigue
+    # funcionando, porque el texto de "reply" describe las mismas opciones.
+    if ui_payload:
+        cuerpo["ui"] = ui_payload
+    return cuerpo

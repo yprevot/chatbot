@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% set pagina = 'horarios' %}
+{% block titulo %}Horarios{% endblock %}
+{% block cuerpo %}
+<h1>Horarios de atención</h1>
+<p class="sub">De aquí salen los huecos que ofrece el chatbot. Se calculan al vuelo.</p>
+
+{% for d in semana %}
+<form class="oculto" id="d{{ d.dia_semana }}" method="post" action="/horarios/{{ d.dia_semana }}"></form>
+{% endfor %}
+
+<div class="caja">
+  <div class="desliza">
+  <table>
+    <thead><tr><th>Día</th><th>Abierto</th><th>Abre</th><th>Cierra</th>
+               <th>Duración cita</th><th>Asesores</th><th></th></tr></thead>
+    <tbody>
+      {% for d in semana %}
+      <tr>
+        <td><strong>{{ dias[d.dia_semana] }}</strong></td>
+        <td>
+          <select name="abierto" form="d{{ d.dia_semana }}">
+            <option value="si" {% if d.abierto %}selected{% endif %}>Sí</option>
+            <option value="no" {% if not d.abierto %}selected{% endif %}>Cerrado</option>
+          </select>
+        </td>
+        <td><input type="time" name="apertura" form="d{{ d.dia_semana }}" value="{{ d.apertura.strftime('%H:%M') }}"></td>
+        <td><input type="time" name="cierre" form="d{{ d.dia_semana }}" value="{{ d.cierre.strftime('%H:%M') }}"></td>
+        <td><input type="number" name="duracion_min" class="corto" form="d{{ d.dia_semana }}"
+                   min="15" max="240" step="15" value="{{ d.duracion_min }}"> min</td>
+        <td><input type="number" name="asesores" class="corto" form="d{{ d.dia_semana }}"
+                   min="0" max="20" value="{{ d.asesores }}"></td>
+        <td><button type="submit" form="d{{ d.dia_semana }}">Guardar</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<p class="ayuda">
+  <strong>Asesores</strong> es cuántas citas puedes atender a la vez. Con 2, el chatbot
+  ofrece cada hora hasta dos veces; la tercera persona ya no la ve libre.
+</p>
+
+<h2>Días especiales y festivos</h2>
+<p class="ayuda">Pisan al horario semanal. Úsalos para festivos, inventarios o jornadas cortas.</p>
+
+{% for e in excepciones %}
+<form class="oculto" id="e{{ loop.index }}" method="post" action="/excepciones/{{ e.fecha }}/borrar"></form>
+{% endfor %}
+<form class="oculto" id="exc-nueva" method="post" action="/excepciones"></form>
+
+<div class="caja">
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="15" data-tabla-buscar="no">
+    <thead><tr><th>Fecha</th><th>Estado</th><th>Horario especial</th><th>Motivo</th>
+               <th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for e in excepciones %}
+      <tr>
+        <td class="num" data-orden="{{ e.fecha }}">{{ e.fecha.strftime('%d/%m/%Y') }}</td>
+        <td>{% if e.cerrado %}<span class="pill vendido">Cerrado</span>
+            {% else %}<span class="pill disponible">Abierto</span>{% endif %}</td>
+        <td class="num">{% if e.apertura %}{{ e.apertura.strftime('%H:%M') }}–{{ e.cierre.strftime('%H:%M') }}{% else %}—{% endif %}</td>
+        <td>{{ e.motivo or '—' }}</td>
+        <td>
+          <button class="peligro" type="submit" form="e{{ loop.index }}"
+                  onclick="return confirm('¿Quitar la excepción del {{ e.fecha.strftime('%d/%m/%Y') }}?')">Quitar</button>
+        </td>
+      </tr>
+      {% endfor %}
+      <tr data-fija>
+        <td><input type="date" name="fecha" form="exc-nueva" required></td>
+        <td><select name="cerrado" form="exc-nueva">
+              <option value="si">Cerrado</option>
+              <option value="no">Abierto, horario especial</option>
+            </select></td>
+        <td><input type="time" name="apertura" form="exc-nueva">
+            <input type="time" name="cierre" form="exc-nueva"></td>
+        <td><input type="text" name="motivo" class="medio" form="exc-nueva" placeholder="Festivo, inventario…"></td>
+        <td><button type="submit" form="exc-nueva">Añadir</button></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Entrar · Panel de la agencia</title>
+<link rel="stylesheet" href="/static/panel.css">
+<style>
+  body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+  .entrar{width:100%;max-width:370px;background:var(--surface);border:1px solid var(--rule);
+          border-radius:11px;padding:30px 28px}
+  .entrar h1{font-size:20px;margin:0 0 3px}
+  .entrar .sub{margin:0 0 22px}
+  .entrar label{display:block;font-size:12px;font-weight:700;text-transform:uppercase;
+                letter-spacing:.06em;color:var(--ink-faint);margin:14px 0 5px}
+  .entrar input{width:100%}
+  .entrar button{width:100%;margin-top:22px;padding:10px}
+</style>
+</head>
+<body>
+<form class="entrar" method="post" action="/entrar">
+  <h1>Panel de la agencia</h1>
+  <p class="sub">Entra con tu usuario.</p>
+  {% if err %}<div class="aviso err">{{ err }}</div>{% endif %}
+  <input type="hidden" name="destino" value="{{ destino }}">
+  <label for="u">Usuario</label>
+  <input id="u" name="usuario" autocomplete="username" autofocus required>
+  <label for="c">Contraseña</label>
+  <input id="c" name="clave" type="password" autocomplete="current-password" required>
+  <button type="submit">Entrar</button>
+</form>
+</body>
+</html>

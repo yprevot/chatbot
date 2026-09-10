@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set pagina = 'alias' %}
+{% block titulo %}Nombres{% endblock %}
+{% block cuerpo %}
+<h1>Cómo escribe la gente los modelos</h1>
+<p class="sub">Para que el chatbot entienda un nombre mal escrito y pregunte si se refiere al correcto.</p>
+
+<div class="aviso nota">
+  Si un cliente escribió algo que el chatbot no entendió, añádelo aquí y a la siguiente
+  ya lo reconocerá. Taos, Tiguan y Touareg se confunden constantemente, y confundirlos
+  le hace perder el viaje a un cliente.
+</div>
+
+<h2>Añadir</h2>
+<div class="caja" style="padding:15px">
+  <form class="enlinea" method="post" action="/alias">
+    <input type="text" name="alias" class="medio" placeholder="tigan, toureg, yeta…" required>
+    <span class="ayuda" style="margin:0">se refiere a</span>
+    <select name="modelo_id">
+      {% for m in modelos %}<option value="{{ m.id }}">{{ m.nombre }}</option>{% endfor %}
+    </select>
+    <button type="submit">Añadir</button>
+  </form>
+</div>
+
+<h2>Registrados</h2>
+{% for a in alias %}
+<form class="oculto" id="a{{ loop.index }}" method="post" action="/alias/{{ a.alias }}/borrar"></form>
+{% endfor %}
+<div class="caja">
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="20">
+    <thead><tr><th>Lo que escribe el cliente</th><th>Se interpreta como</th><th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for a in alias %}
+      <tr>
+        <td><code>{{ a.alias }}</code></td>
+        <td><strong>{{ a.modelo }}</strong></td>
+        <td><button class="peligro" type="submit" form="a{{ loop.index }}"
+                    onclick="return confirm('¿Quitar «{{ a.alias }}»? El chatbot dejará de reconocerlo.')">Quitar</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

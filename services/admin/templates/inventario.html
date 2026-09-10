@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% set pagina = 'inventario' %}
+{% block titulo %}Inventario{% endblock %}
+{% block cuerpo %}
+<h1>Inventario</h1>
+<p class="sub">Marcar una unidad como vendida hace que el chatbot deje de ofrecerla. Al instante.</p>
+
+<h2>Resumen por versión</h2>
+<div class="caja">
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="0" data-tabla-buscar="no">
+    <thead><tr><th>Modelo</th><th>Versión</th><th>Disponibles</th><th>Total</th></tr></thead>
+    <tbody>
+      {% for r in resumen %}
+      <tr>
+        <td>{{ r.modelo }}</td><td>{{ r.version }}</td>
+        <td class="num" data-orden="{{ r.disponibles }}">
+          {% if r.disponibles %}<strong>{{ r.disponibles }}</strong>
+          {% else %}<span class="pill vendido">agotado</span>{% endif %}</td>
+        <td class="num">{{ r.total }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<h2>Unidades</h2>
+<form class="filtros" method="get" action="/inventario">
+  <select name="modelo">
+    <option value="">Todos los modelos</option>
+    {% for m in modelos %}<option value="{{ m }}" {% if m==f_modelo %}selected{% endif %}>{{ m }}</option>{% endfor %}
+  </select>
+  <select name="estado">
+    <option value="">Cualquier estado</option>
+    {% for e in estados %}<option value="{{ e }}" {% if e==f_estado %}selected{% endif %}>{{ e }}</option>{% endfor %}
+  </select>
+  <button type="submit">Filtrar</button>
+</form>
+
+{# Los formularios viven FUERA de la tabla y los campos se asocian con form="…".
+   Un <form> dentro de <tr> es HTML inválido y se rompe al reordenar filas. #}
+{% for u in unidades %}
+<form class="oculto" id="u{{ u.id }}" method="post" action="/inventario/{{ u.id }}"></form>
+{% endfor %}
+
+<div class="caja">
+  {% if unidades %}
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="25">
+    <thead><tr><th>Modelo</th><th>Versión</th><th>Color</th><th>Año</th>
+               <th>VIN</th><th>Estado</th><th>Precio</th><th>Ubicación</th>
+               <th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for u in unidades %}
+      <tr>
+        <td>{{ u.modelo }}</td>
+        <td>{{ u.version }}</td>
+        <td>{{ u.color }}</td>
+        <td class="num">{{ u.anio }}</td>
+        <td><code>{{ u.vin }}</code></td>
+        <td data-orden="{{ u.estado }}">
+          <select name="estado" form="u{{ u.id }}">
+            {% for e in estados %}<option value="{{ e }}" {% if e==u.estado %}selected{% endif %}>{{ e }}</option>{% endfor %}
+          </select>
+        </td>
+        <td class="num" data-orden="{{ u.precio }}">
+          <input type="text" name="precio" class="medio" form="u{{ u.id }}"
+                 value="{{ '%.2f'|format(u.precio) }}"></td>
+        <td><input type="text" name="ubicacion" class="medio" form="u{{ u.id }}"
+                   value="{{ u.ubicacion or '' }}"></td>
+        <td><button type="submit" form="u{{ u.id }}">Guardar</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="vacio">Ninguna unidad con esos filtros.</div>
+  {% endif %}
+</div>
+
+<p class="ayuda">
+  El chatbot <strong>nunca dice cuántas unidades hay</strong> —una agencia no revela su
+  inventario—: solo si hay disponibles o no. Estas cifras son para ti.
+</p>
+{% endblock %}

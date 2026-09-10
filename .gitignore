@@ -1,0 +1,16 @@
+# Secretos y estado local
+.env
+n8n/credentials/*.json
+!n8n/credentials/.gitkeep
+
+# Salidas y respaldos
+logs/
+backups/
+*.log
+
+# Sistema
+.DS_Store
+._*
+
+# Artefactos de build del widget
+services/widget/dist/*.map

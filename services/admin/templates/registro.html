@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% set pagina = 'registro' %}
+{% block titulo %}Registro{% endblock %}
+{% block cuerpo %}
+<h1>Registro de cambios</h1>
+<p class="sub">Quién cambió qué y cuándo. Últimos 150 movimientos.</p>
+<div class="caja">
+  {% if filas %}
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="30">
+    <thead><tr><th>Cuándo</th><th>Usuario</th><th>Acción</th><th>Objeto</th><th>Desde</th></tr></thead>
+    <tbody>
+      {% for f in filas %}
+      <tr>
+        <td class="num" data-orden="{{ f.created_at.isoformat() }}">{{ f.created_at.strftime('%d/%m %H:%M:%S') }}</td>
+        <td>{{ f.usuario }}</td>
+        <td><code>{{ f.accion }}</code></td>
+        <td>{{ f.objeto or '—' }}</td>
+        <td class="num mono">{{ f.ip or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="vacio">Todavía no hay cambios registrados.</div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% set pagina = 'politicas' %}
+{% block titulo %}Políticas{% endblock %}
+{% block cuerpo %}
+<h1>Políticas de la agencia</h1>
+<p class="sub">Garantía, financiamiento, entregas. Es de aquí de donde el chatbot saca las respuestas.</p>
+
+<div class="filtros">
+  {% for f in ficheros %}
+    <a href="/politicas?f={{ f }}"><button class="{{ '' if f==actual else 'suave' }}" type="button">{{ f }}</button></a>
+  {% endfor %}
+  <form class="enlinea" method="post" action="/politicas/reindexar" style="margin-left:auto">
+    <button class="suave" type="submit">Reindexar todo</button>
+  </form>
+</div>
+
+{% if actual %}
+<div class="aviso nota">
+  Los encabezados que empiezan por <code>##</code> dividen el documento en trozos.
+  <strong>Mantén cada regla y su excepción bajo el mismo encabezado</strong>: si las separas,
+  el chatbot puede responder la regla sin la excepción.
+</div>
+<form method="post" action="/politicas/{{ actual }}">
+  <textarea name="contenido" spellcheck="true">{{ contenido }}</textarea>
+  <p style="margin-top:12px">
+    <button type="submit">Guardar y reindexar</button>
+    <span class="ayuda" style="margin-left:10px">El cambio surte efecto en la siguiente pregunta.</span>
+  </p>
+</form>
+{% else %}
+<div class="caja"><div class="vacio">Elige un documento para editarlo.</div></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,121 @@
+# Chatbot embebible — LiteLLM + Ollama — atajos de operacion
+# Todos los objetivos usan el .env del repositorio.
+
+SHELL := /bin/bash
+COMPOSE := docker compose --env-file .env
+COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker-compose.ollama.yml --profile ollama-container
+
+.DEFAULT_GOAL := help
+.PHONY: help preflight up up-ollama down down-hard restart logs ps pull-models \
+        switch-local switch-cloud smoke bootstrap backup restore \
+        migrate chats chat errors trace logs-ui test test-fast test-security \
+        agencia-up agencia-down agencia-seed ingest-politicas panel \
+        widget-build config clean
+
+help: ## Muestra esta ayuda
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+preflight: ## Verifica el entorno (Docker, puertos, Ollama)
+	@bash scripts/preflight.sh
+
+up: ## Levanta el stack (Ollama nativo en el host)
+	$(COMPOSE) up -d
+
+up-ollama: ## Levanta el stack con Ollama en contenedor
+	$(COMPOSE_OLLAMA) up -d
+
+down: ## Detiene el stack (conserva los volumenes)
+	$(COMPOSE) down
+
+down-hard: ## Detiene el stack y BORRA los volumenes (destructivo)
+	$(COMPOSE) down -v
+
+restart: ## Reinicia todos los servicios
+	$(COMPOSE) restart
+
+logs: ## Sigue los logs de todos los servicios
+	$(COMPOSE) logs -f --tail=100
+
+ps: ## Estado de los servicios
+	$(COMPOSE) ps
+
+config: ## Valida y muestra la configuracion resuelta de Compose
+	$(COMPOSE) config
+
+pull-models: ## Descarga los modelos en Ollama
+	@bash scripts/pull-models.sh
+
+switch-local: ## Cambia al escenario LOCAL (Ollama)
+	@bash scripts/switch-profile.sh local
+
+switch-cloud: ## Cambia al escenario NUBE
+	@bash scripts/switch-profile.sh cloud
+
+widget-build: ## Copia el widget de src/ a dist/
+	@bash scripts/build-widget.sh
+
+agencia-up: ## Levanta el bloque de la agencia (inventario, citas, politicas)
+	@COMPOSE_PROFILES=$$(sed -n 's/^COMPOSE_PROFILES=//p' .env | head -1),agencia \
+	 docker compose --env-file .env up -d --build agencia-db catalogo appointments policies admin
+	@echo "Ahora: make agencia-seed"
+
+agencia-down: ## Para el bloque de la agencia (el chat sigue vivo y degrada solo)
+	@docker compose --env-file .env stop catalogo appointments policies
+
+panel: ## Abre el panel de administracion en el navegador
+	@port=$$(sed -n 's/^ADMIN_PORT=//p' .env | head -1 | tr -d ' '); \
+	 user=$$(sed -n 's/^ADMIN_USER=//p' .env | head -1 | tr -d ' '); \
+	 echo "http://localhost:$${port}/  ·  usuario: $${user}  ·  contraseña: en .env (ADMIN_PASSWORD)"; \
+	 open "http://localhost:$${port}/" 2>/dev/null || true
+
+agencia-seed: ## Carga esquema y datos de prueba de la agencia
+	@bash scripts/agencia-seed.sh
+
+ingest-politicas: ## Reindexa docs/politicas/ en el RAG (idempotente)
+	@docker compose --env-file .env exec -T policies python -c \
+	 "import urllib.request,json; print(json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8092/ingesta',method='POST'),timeout=300)))"
+
+migrate: ## Aplica services/postgres/schema.sql a un stack ya levantado
+	@bash scripts/migrate.sh
+
+chats: ## Ultimas 20 conversaciones
+	@bash scripts/console.sh chats
+
+chat: ## Una conversacion completa:  make chat SID=<session_id>
+	@bash scripts/console.sh chat "$(SID)"
+
+errors: ## Ultimos 20 errores del chat
+	@bash scripts/console.sh errors
+
+trace: ## Traza de una peticion:  make trace RID=<request_id>
+	@bash scripts/console.sh trace "$(RID)"
+
+logs-ui: ## Abre Dozzle (visor de logs) en el navegador
+	@echo "http://localhost:$$(sed -n 's/^DOZZLE_PORT=//p' .env | head -1 | tr -d ' ')/" && \
+	 open "http://localhost:$$(sed -n 's/^DOZZLE_PORT=//p' .env | head -1 | tr -d ' ')/" 2>/dev/null || true
+
+test: ## Bateria completa de pruebas en contenedor (ARGS="-m security" para filtrar)
+	@COMPOSE_PROFILES=$$(sed -n 's/^COMPOSE_PROFILES=//p' .env | head -1),test \
+	 docker compose --env-file .env run --rm --build tester $(ARGS)
+
+test-fast: ## Solo las pruebas que no invocan al modelo
+	@$(MAKE) test ARGS='-m "not slow"'
+
+test-security: ## Solo las regresiones de seguridad
+	@$(MAKE) test ARGS="-m security"
+
+smoke: ## Prueba de humo end-to-end
+	@bash scripts/smoke-test.sh
+
+bootstrap: ## Preflight + up + modelos + workflows + smoke, con reporte
+	@bash scripts/bootstrap.sh
+
+backup: ## Respalda las bases (chat y agencia)
+	@bash scripts/backup.sh
+
+restore: ## Restaura el ultimo respaldo (RESTORE_FILE=... para elegir)
+	@bash scripts/restore.sh
+
+clean: ## Borra logs y respaldos locales
+	rm -rf logs/*.txt logs/*.log

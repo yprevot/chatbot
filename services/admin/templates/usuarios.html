@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% set pagina = 'usuarios' %}
+{% block titulo %}Usuarios{% endblock %}
+{% block cuerpo %}
+<h1>Usuarios del panel</h1>
+<p class="sub">Quién puede entrar y qué puede hacer. Desactivar cierra sus sesiones al instante.</p>
+
+<h2>Añadir</h2>
+<div class="caja" style="padding:16px">
+  <form class="enlinea" method="post" action="/usuarios">
+    <input type="text" name="usuario" class="medio" placeholder="usuario" required>
+    <input type="text" name="nombre" class="medio" placeholder="Nombre y apellidos" required>
+    <input type="password" name="clave" class="medio" placeholder="contraseña (10+)"
+           autocomplete="new-password" minlength="10" required>
+    <select name="rol">
+      <option value="operador">Operador</option>
+      <option value="admin">Administrador</option>
+    </select>
+    <button type="submit">Crear</button>
+  </form>
+  <p class="ayuda" style="margin:12px 0 0">
+    <strong>Operador</strong> maneja citas, horarios, inventario, nombres y políticas.
+    <strong>Administrador</strong> además gestiona usuarios.
+  </p>
+</div>
+
+<h2>Registrados</h2>
+{% for u in usuarios %}
+<form class="oculto" id="est{{ u.id }}" method="post" action="/usuarios/{{ u.id }}/estado"></form>
+<form class="oculto" id="cl{{ u.id }}" method="post" action="/usuarios/{{ u.id }}/clave"></form>
+{% endfor %}
+<div class="caja">
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="20" data-tabla-buscar="no">
+    <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th>
+               <th>Último acceso</th><th>Sesiones</th><th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for u in usuarios %}
+      <tr>
+        <td><code>{{ u.usuario }}</code>{% if yo and yo.id == u.id %} <span class="ayuda">(tú)</span>{% endif %}</td>
+        <td>{{ u.nombre }}</td>
+        <td><span class="pill {{ 'disponible' if u.rol=='admin' else 'vendido' }}">{{ u.rol }}</span></td>
+        <td data-orden="{{ u.activo }}">
+          {% if u.activo %}<span class="pill activa">activo</span>
+          {% else %}<span class="pill cancelada">inactivo</span>{% endif %}
+        </td>
+        <td class="num" data-orden="{{ u.ultimo_acceso.isoformat() if u.ultimo_acceso else '' }}">
+          {{ u.ultimo_acceso.strftime('%d/%m %H:%M') if u.ultimo_acceso else '—' }}</td>
+        <td class="num">{{ u.sesiones }}</td>
+        <td>
+          <span class="enlinea">
+            <input type="hidden" name="activo" value="{{ 'no' if u.activo else 'si' }}" form="est{{ u.id }}">
+            <button class="{{ 'peligro' if u.activo else 'suave' }}" type="submit" form="est{{ u.id }}"
+                    onclick="return confirm('¿{{ 'Desactivar' if u.activo else 'Activar' }} a {{ u.usuario }}?')">
+              {{ 'Desactivar' if u.activo else 'Activar' }}</button>
+            <input type="password" name="clave" class="corto" form="cl{{ u.id }}"
+                   placeholder="nueva" autocomplete="new-password" minlength="10">
+            <button class="suave" type="submit" form="cl{{ u.id }}"
+                    onclick="return confirm('¿Cambiar la contraseña de {{ u.usuario }}? Se cerrarán sus sesiones.')">Cambiar</button>
+          </span>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

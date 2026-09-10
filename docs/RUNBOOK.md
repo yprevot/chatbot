@@ -1,0 +1,215 @@
+# Runbook
+
+Operación diaria, decisiones que quedaron fijadas y diagnóstico de los fallos probables.
+
+---
+
+## 1. Operaciones
+
+```bash
+bash scripts/bootstrap.sh   # de cero a chat funcionando; reporte en logs/bootstrap-report.txt
+make up / make down         # levantar / detener (los volúmenes se conservan)
+make ps / make logs         # estado / logs en vivo
+make smoke                  # verificación end-to-end
+make switch-cloud|switch-local
+make restore                # restaura el último respaldo (pregunta antes)
+make down-hard              # DESTRUCTIVO: borra volúmenes
+```
+
+Ver los logs de un solo servicio: `docker compose logs -f litellm`
+
+---
+
+## 2. Decisiones fijadas en la implementación
+
+| Decisión | Qué quedó | Por qué |
+|---|---|---|
+| Memoria del agente | **Postgres**, tabla `chat_messages` en la base `chatbot` | Durable y consultable con SQL; permite auditar conversaciones. Redis habría sido más rápido pero efímero. |
+| Nodos del workflow | **Solo nodos core** (Webhook, Code, IF, Postgres, HTTP Request, Respond) | Los nodos de LangChain cambian de esquema entre versiones; los core son estables y el workflow se lee y se edita sin sorpresas. |
+| Credencial de Postgres | Generada desde `.env` e importada por CLI (`scripts/import-workflows.sh`) | El JSON del workflow no puede llevar secretos. |
+| `dist/` del widget | Copia directa de `src/`, sin minificar | 25 KB sin comprimir; minificar añadiría un paso de build sin beneficio real todavía. |
+| Streaming SSE | Ruta y widget listos, **workflow no activado** | Requiere los nodos de AI Agent con streaming; se documenta aparte en `STREAMING.md` para no meter dependencias de versión en el camino crítico. |
+| `read_only` en contenedores | Solo en `demo-site` | `nginx` necesita escribir en `conf.d` al procesar las plantillas con `envsubst`. |
+
+### Confirmado en el primer arranque (2026-09-08)
+
+**`os.environ/` en el campo `model` de LiteLLM: funciona.** No hay que cambiar nada.
+Con `LLM_PROFILE=cloud`, `/v1/model/info` devuelve los ids ya resueltos desde `.env`:
+
+```
+chat-default   -> openrouter/anthropic/claude-sonnet-4.5
+chat-fast      -> openrouter/google/gemini-2.5-flash
+chat-smart     -> openrouter/anthropic/claude-opus-4.1
+```
+
+**Ojo con una respuesta que engaña.** Si pides `chat-default` en perfil `cloud` **sin** haber
+puesto `OPENROUTER_API_KEY` en `.env`, la llamada **responde igualmente** — pero el campo
+`model` del JSON dice `ollama_chat/qwen2.5:7b-instruct`. No es un fallo del perfil: es el
+`fallbacks: chat-default: ["local-qwen"]` de `config.cloud.yaml` haciendo su trabajo. Para
+saber qué modelo contestó de verdad, mira siempre el campo `model` de la respuesta.
+
+---
+
+## 3. Tareas frecuentes
+
+### Añadir un proveedor o un modelo nuevo
+
+1. Añade la API key a `.env` **y** al bloque `environment:` del servicio `litellm` en `docker-compose.yml`.
+2. Añade la entrada al `model_list` de **ambos** `services/litellm/config.*.yaml`.
+3. `docker compose up -d --force-recreate litellm`
+4. Comprueba: `curl -s localhost:4000/v1/models -H "Authorization: Bearer $MK" | jq -r '.data[].id'`
+
+
+### Permitir que el widget se cargue desde otro dominio
+
+```bash
+# 1. edita ALLOWED_ORIGINS en .env (lista separada por comas, sin espacios)
+bash scripts/gen-origins.sh
+docker compose up -d --force-recreate nginx
+```
+
+### Cambiar el comportamiento del asistente
+
+No hay que abrir el editor.
+
+### Cambiar el modelo local
+
+`OLLAMA_CHAT_MODEL` en `.env`, `make pull-models`, y actualiza el id en
+`services/litellm/config.local.yaml`. Luego recrea `litellm`.
+
+### Rotar la clave del gateway
+
+
+---
+
+### El panel de administración
+
+Para que alguien de la agencia ajuste las cosas del día a día sin tocar código ni
+llamarte.
+
+```bash
+make panel      # abre http://localhost:9010 y te recuerda el usuario
+```
+
+**La primera vez** se entra con `ADMIN_USER` / `ADMIN_PASSWORD` del `.env`: el panel
+crea ese administrador al arrancar si no hay ninguno. A partir de ahí, esas variables
+dejan de ser una llave — crea cuentas reales en **Usuarios** y cambia esa contraseña.
+
+| Rol | Puede |
+|---|---|
+| `operador` | Citas, horarios, inventario, nombres y políticas |
+| `admin` | Todo lo anterior **y** gestionar usuarios |
+
+Desactivar a alguien o cambiarle la contraseña **cierra sus sesiones al instante**. Y
+el panel no te deja desactivarte a ti mismo ni quedarte sin ningún administrador
+activo.
+
+| Pantalla | Para qué |
+|---|---|
+| **Hoy** | Las citas del día y el stock de un vistazo |
+| **Conversaciones** | Todo lo que ha hablado el bot: token, fecha, correo y desde qué página |
+| **Citas** | Ver y cancelar. Cancelar libera el hueco al instante |
+| **Horarios** | Horario semanal, duración de cita, cuántos asesores atienden a la vez, y festivos |
+| **Inventario** | Marcar vendido/apartado, cambiar precio y ubicación |
+| **Nombres** | Añadir cómo escribe la gente cada modelo («tigan», «toureg») |
+| **Políticas** | Editar los documentos y reindexar el RAG |
+| **Usuarios** | Altas, bajas y contraseñas (solo administradores) |
+| **Registro** | Quién cambió qué y cuándo, con el usuario real |
+
+Cada conversación recibe un **token de 6 caracteres** (`LSLWYP`) sin letras
+ambiguas, para poder dictarlo por teléfono. Al abrirla se ve el diálogo completo y
+**qué consultó el asistente** en cada turno, que es lo que sirve cuando alguien dice
+«el bot me contestó algo raro».
+
+El **correo** se guarda si el visitante lo escribe en el chat —se extrae en el
+servidor, no se le pide al modelo— o si la web que embebe el widget lo declara con
+`data-email`. Puede quedar vacío: nadie está obligado a darlo.
+
+Las tablas tienen **buscador, ordenación por columna y paginación**, sin librerías
+externas: el buscador y el orden son ~170 líneas propias en
+`services/admin/static/tabla.js`, servidas desde el contenedor. Sin CDN, para que el
+panel funcione sin internet y para no cargar código de terceros en la pantalla que
+escribe en las bases del negocio.
+
+**Todo surte efecto en la siguiente pregunta que reciba el chatbot.** No hay que
+reiniciar nada: los horarios se calculan al vuelo, el inventario se consulta en cada
+petición y guardar una política dispara el reindexado.
+
+Verificado end-to-end: marcar las unidades como vendidas hace que el bot pase de
+«sí, tenemos disponible» a «no tenemos»; cerrar el sábado elimina sus huecos; y
+cambiar el enganche mínimo del 20 % al 35 % en el documento cambia la respuesta.
+
+> **No lo publiques.** Escribe en las bases del negocio. Escucha solo en loopback,
+> nginx no tiene ninguna ruta hacia él, y aun así pide usuario y contraseña. Ver
+> `docs/SECURITY.md`.
+
+### Ver las conversaciones y los errores
+
+```bash
+make chats                 # últimas 20 conversaciones
+make chat SID=<session_id> # una conversación completa, con latencias
+make errors                # últimos 20 errores, con su stage y request_id
+make trace RID=<request_id># un turno entero desde el request_id del log de nginx
+make logs-ui               # Dozzle: logs de los contenedores en el navegador
+```
+
+El `request_id` sale del log JSON de nginx (`make logs` o Dozzle) y es la llave que une las
+capas: aparece en `chat_messages.meta.requestId` y en `chat_errors.request_id`.
+
+La fila del asistente guarda además `promptTokens`, `completionTokens`, `latencyMs` y
+`finishReason`, así que `chat_trace` responde sin salir de la base `chatbot`. Para **coste** y
+`cache_hit` está la UI de LiteLLM en `http://127.0.0.1:4000/ui`.
+
+Si cambias `services/postgres/schema.sql`, aplícalo con `make migrate`: `initdb` solo corre
+cuando el volumen está vacío.
+
+## 4. Diagnóstico
+
+| Síntoma | Causa probable | Comprobación | Arreglo |
+|---|---|---|---|
+| El modelo local tarda 30 s o más | Ollama corriendo en CPU dentro de Docker | `ollama ps` en el Mac; busca `metal` en sus logs | Usa `OLLAMA_MODE=host` con Ollama nativo |
+| `connection refused` a Ollama desde un contenedor | Ollama escucha solo en `127.0.0.1` | `docker run --rm --add-host host.docker.internal:host-gateway curlimages/curl -s http://host.docker.internal:11434/api/tags` | `launchctl setenv OLLAMA_HOST "0.0.0.0:11434"` y `brew services restart ollama` |
+| Error de CORS en la consola del navegador | El origen no está en `ALLOWED_ORIGINS` | `curl -si -X OPTIONS .../api/chat -H 'Origin: …'` | Añádelo y regenera el mapa (arriba) |
+| `/api/chat` devuelve 500 con "credentials" | La credencial de Postgres no se importó | Abre el nodo *Cargar historial* en el editor | Créala a mano: Postgres · host `postgres` · base `chatbot` · usuario `chatbot` |
+| El bot no recuerda nada | La credencial existe pero la consulta falla | `docker compose exec -T postgres psql -U chatbot -d chatbot -c 'select count(*) from chat_messages'` | Revisa el nodo *Cargar historial* y su `queryReplacement` |
+| LiteLLM no arranca tras cambiar de perfil | YAML inválido | `docker compose logs litellm --tail=50` | Validar el YAML. (`os.environ/` en `model` ya está confirmado: ver sección 2.) |
+| Respuestas idénticas repetidas | Caché de LiteLLM en Redis (TTL 300 s) | Envía el mismo prompt dos veces | Baja `ttl` o pon `cache: false` en `config.*.yaml` |
+| Puerto 8011 ocupado | Otro proyecto lo tiene | `lsof -nP -iTCP:8011 -sTCP:LISTEN` | Cambia `PUBLIC_PORT` en `.env` |
+| SSE llega todo de golpe | nginx bufferizando | `curl -N` con marcas de tiempo | Verifica `proxy_buffering off` en el `location` de stream |
+
+### Comandos de diagnóstico rápido
+
+```bash
+docker compose ps                                   # ¿quién está sano?
+docker compose exec nginx nginx -t                  # ¿la config de nginx es válida?
+docker compose exec -T postgres psql -U postgres -l # ¿existen las tres bases?
+curl -s localhost:4000/v1/models -H "Authorization: Bearer $(sed -n 's/^LITELLM_MASTER_KEY=//p' .env)" | jq -r '.data[].id'
+docker stats --no-stream                            # consumo
+```
+
+---
+
+### Pasar las pruebas
+
+```bash
+make test            # 45 pruebas en contenedor, contra el stack real (~40 s)
+make test-fast       # sin las que invocan al modelo
+make test-security   # solo las regresiones de docs/SECURITY.md
+```
+
+El contenedor solo existe mientras corre (`run --rm`) y vive en el perfil `test`, así que
+`make up` no lo levanta. Detalle de qué cubre y qué no: [`TESTS.md`](TESTS.md).
+
+Si vas a tocar el edge, el contrato o los orquestadores, pasa `make test` **con los dos**
+
+## 5. Seguridad
+
+  `127.0.0.1`; Postgres, Redis y Ollama no publican puerto.
+- **Las API keys de proveedores existen únicamente dentro del contenedor `litellm`.**
+  LiteLLM por cliente en vez del `master_key`, y `max_budget` por clave.
+
+Comprobación de higiene:
+
+```bash
+grep -rn 'sk-[A-Za-z0-9]' --include='*.yml' --include='*.yaml' --include='*.js' --include='*.html' --include='*.json' . | grep -v node_modules
+```

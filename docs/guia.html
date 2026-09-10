@@ -1,0 +1,751 @@
+<title>Chatbot embebible local</title>
+<style>
+  /* ── Tokens ────────────────────────────────────────────────────────────
+     Paleta: papel gris-verdoso frío y acento pino-teal, tomado del color de
+     "healthy" de los contenedores pero desaturado. Los dos temas se definen
+     solo a nivel de token; ningún componente declara color directamente. */
+  :root {
+    --paper:      #F2F4F1;
+    --surface:    #FBFCFA;
+    --surface-2:  #E9EDE9;
+    --ink:        #141A19;
+    --ink-soft:   #57625F;
+    --ink-faint:  #7C8783;
+    --rule:       #D6DDD8;
+    --accent:     #0D6B5C;
+    --accent-ink: #0A5449;
+    --wash:       #E1EDE9;
+    --warn:       #8A5E10;
+    --warn-wash:  #F3E9D3;
+    --danger:     #A33A30;
+    --danger-wash:#F4E0DD;
+    --code-bg:    #EDF1EE;
+    --shadow:     0 1px 2px rgba(20,26,25,.06), 0 8px 24px rgba(20,26,25,.05);
+
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper:      #0F1413;
+      --surface:    #161D1B;
+      --surface-2:  #1D2624;
+      --ink:        #E3E9E6;
+      --ink-soft:   #9AA6A2;
+      --ink-faint:  #7A8682;
+      --rule:       #26302D;
+      --accent:     #5FC7B1;
+      --accent-ink: #8FDCCB;
+      --wash:       #15302B;
+      --warn:       #D6A54A;
+      --warn-wash:  #2E2718;
+      --danger:     #E38A80;
+      --danger-wash:#33201E;
+      --code-bg:    #131A19;
+      --shadow:     0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.28);
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper:      #0F1413;
+    --surface:    #161D1B;
+    --surface-2:  #1D2624;
+    --ink:        #E3E9E6;
+    --ink-soft:   #9AA6A2;
+    --ink-faint:  #7A8682;
+    --rule:       #26302D;
+    --accent:     #5FC7B1;
+    --accent-ink: #8FDCCB;
+    --wash:       #15302B;
+    --warn:       #D6A54A;
+    --warn-wash:  #2E2718;
+    --danger:     #E38A80;
+    --danger-wash:#33201E;
+    --code-bg:    #131A19;
+    --shadow:     0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.28);
+  }
+
+  /* ── Base ─────────────────────────────────────────────────────────────── */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-ink); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  a:hover { text-decoration-thickness: 2px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+  .shell { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  @media (min-width: 1040px) {
+    .shell { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 56px; }
+  }
+
+  /* ── Masthead ─────────────────────────────────────────────────────────── */
+  .masthead { border-bottom: 1px solid var(--rule); background: var(--surface); }
+  .masthead .shell { display: block; padding-top: 52px; padding-bottom: 44px; max-width: 1180px; }
+  .eyebrow {
+    font-family: var(--sans); font-size: 11px; font-weight: 600;
+    letter-spacing: .13em; text-transform: uppercase; color: var(--accent);
+    margin: 0 0 14px;
+  }
+  .masthead h1 {
+    font-size: clamp(34px, 5.5vw, 52px); line-height: 1.08; margin: 0 0 18px;
+    font-weight: 600; letter-spacing: -.015em; text-wrap: balance; max-width: 17ch;
+  }
+  .lede { font-size: clamp(18px, 2.1vw, 21px); color: var(--ink-soft); max-width: 62ch; margin: 0 0 28px; }
+  .lede strong { color: var(--ink); font-weight: 600; }
+
+  .kickoff {
+    display: inline-flex; flex-direction: column; gap: 8px;
+    background: var(--code-bg); border: 1px solid var(--rule);
+    border-left: 3px solid var(--accent);
+    padding: 14px 20px; border-radius: 3px; max-width: 100%;
+  }
+  .kickoff .label {
+    font-family: var(--sans); font-size: 10px; font-weight: 600;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--ink-faint);
+  }
+  .kickoff code { font-family: var(--mono); font-size: 16px; color: var(--ink); }
+
+  .facts {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; padding: 0; list-style: none;
+  }
+  .facts li {
+    font-family: var(--sans); font-size: 12px; color: var(--ink-soft);
+    background: var(--surface-2); border: 1px solid var(--rule);
+    padding: 5px 11px; border-radius: 100px;
+  }
+  .facts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* ── Navegación lateral ───────────────────────────────────────────────── */
+  .rail { display: none; }
+  @media (min-width: 1040px) {
+    .rail { display: block; padding-top: 56px; }
+    .rail nav { position: sticky; top: 32px; }
+  }
+  .rail .title {
+    font-family: var(--sans); font-size: 10px; font-weight: 700; letter-spacing: .13em;
+    text-transform: uppercase; color: var(--ink-faint); margin: 0 0 12px; padding-left: 11px;
+  }
+  .rail ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--rule); }
+  .rail li { margin: 0; }
+  .rail a {
+    display: block; padding: 5px 11px; font-family: var(--sans); font-size: 13.5px;
+    color: var(--ink-soft); text-decoration: none; border-left: 2px solid transparent;
+    margin-left: -1px; line-height: 1.4;
+  }
+  .rail a:hover { color: var(--accent-ink); border-left-color: var(--accent); background: var(--wash); }
+
+  /* ── Contenido ────────────────────────────────────────────────────────── */
+  main { padding: 56px 0 96px; min-width: 0; }
+  section { margin: 0 0 64px; scroll-margin-top: 24px; }
+  section > * { max-width: 68ch; }
+  section > .wide { max-width: none; }
+
+  h2 {
+    font-size: 27px; font-weight: 600; letter-spacing: -.01em; line-height: 1.2;
+    margin: 0 0 6px; text-wrap: balance;
+  }
+  .h2-note {
+    font-family: var(--sans); font-size: 13px; color: var(--ink-faint);
+    margin: 0 0 22px; padding-bottom: 14px; border-bottom: 1px solid var(--rule);
+  }
+  h3 { font-size: 19px; font-weight: 600; margin: 34px 0 8px; letter-spacing: -.005em; }
+  p { margin: 0 0 16px; }
+  ul, ol { margin: 0 0 16px; padding-left: 22px; }
+  li { margin-bottom: 7px; }
+  strong { font-weight: 600; }
+
+  code {
+    font-family: var(--mono); font-size: .87em; background: var(--code-bg);
+    padding: 1.5px 5px; border-radius: 3px; border: 1px solid var(--rule);
+  }
+  pre {
+    font-family: var(--mono); background: var(--code-bg); border: 1px solid var(--rule);
+    border-radius: 4px; padding: 15px 18px; overflow-x: auto; margin: 0 0 18px;
+    font-size: 13.5px; line-height: 1.6;
+  }
+  pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+  .cmt { color: var(--ink-faint); }
+
+  /* ── Pasos numerados (aquí el orden SÍ es información) ─────────────────── */
+  .steps { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  .steps > li {
+    counter-increment: s; position: relative; padding-left: 46px; margin-bottom: 30px;
+  }
+  .steps > li::before {
+    content: counter(s); position: absolute; left: 0; top: 1px;
+    width: 28px; height: 28px; border-radius: 50%;
+    background: var(--wash); color: var(--accent-ink);
+    border: 1px solid var(--accent);
+    font-family: var(--sans); font-size: 13px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .steps h3 { margin-top: 0; }
+
+  /* ── Tablas ───────────────────────────────────────────────────────────── */
+  .tablewrap { overflow-x: auto; margin: 0 0 20px; border: 1px solid var(--rule); border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; font-family: var(--sans); font-size: 14px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th {
+    font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--ink-faint); background: var(--surface-2); white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: 0; }
+  td code { font-size: 12.5px; white-space: nowrap; }
+
+  /* ── Avisos ───────────────────────────────────────────────────────────── */
+  .note {
+    border-left: 3px solid var(--accent); background: var(--wash);
+    padding: 14px 18px; border-radius: 0 3px 3px 0; margin: 0 0 20px;
+    font-size: 15.5px;
+  }
+  .note.warn { border-left-color: var(--warn); background: var(--warn-wash); }
+  .note.stop { border-left-color: var(--danger); background: var(--danger-wash); }
+  .note p:last-child { margin-bottom: 0; }
+  .note .tag {
+    display: block; font-family: var(--sans); font-size: 10px; font-weight: 700;
+    letter-spacing: .12em; text-transform: uppercase; margin-bottom: 5px; color: var(--ink-soft);
+  }
+
+  /* ── Diagrama ─────────────────────────────────────────────────────────── */
+  .diagram { margin: 0 0 12px; overflow-x: auto; padding: 4px 0; }
+  .diagram svg { display: block; min-width: 640px; width: 100%; height: auto; }
+  .dg-box  { fill: var(--surface); stroke: var(--rule); stroke-width: 1.5; }
+  .dg-swap { fill: var(--wash);    stroke: var(--accent); stroke-width: 1.5; }
+  .dg-t    { font-family: var(--sans); font-size: 13px; fill: var(--ink); font-weight: 600; }
+  .dg-s    { font-family: var(--mono); font-size: 11px; fill: var(--ink-soft); }
+  .dg-l    { font-family: var(--sans); font-size: 10.5px; fill: var(--ink-faint);
+             letter-spacing: .09em; text-transform: uppercase; font-weight: 700; }
+  .dg-line { stroke: var(--ink-faint); stroke-width: 1.5; fill: none; }
+  .dg-dash { stroke: var(--ink-faint); stroke-width: 1.25; fill: none; stroke-dasharray: 3 3; }
+  .dg-cap  { font-family: var(--sans); font-size: 12.5px; color: var(--ink-faint); }
+
+  /* ── Pie ──────────────────────────────────────────────────────────────── */
+  footer { border-top: 1px solid var(--rule); background: var(--surface); }
+  footer .shell { display: block; padding: 32px 24px; }
+  footer p { font-family: var(--sans); font-size: 13px; color: var(--ink-faint); margin: 0; max-width: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+
+<header class="masthead">
+  <div class="shell">
+    <p class="eyebrow">Guía de uso</p>
+    <h1>Un chatbot embebible que corre entero en tu Mac</h1>
+    <p class="lede">
+      Una etiqueta <code>&lt;script&gt;</code> en cualquier web, y detrás un stack completo
+      en Docker: orquestador, gateway de modelos, memoria en Postgres y un modelo local en
+      Ollama. <strong>Sin que ningún dato salga de la máquina</strong>, salvo que tú decidas
+      lo contrario cambiando una variable.
+    </p>
+    <div class="kickoff">
+      <span class="label">De cero a chat funcionando</span>
+      <code>make bootstrap</code>
+    </div>
+    <ul class="facts">
+      <li><b>12</b> servicios</li>
+      <li>Puerto <b>8011</b>, solo en local</li>
+      <li>Widget de <b>25 KB</b>, sin dependencias</li>
+      <li><b>117</b> pruebas automáticas</li>
+      <li><b>3</b> dominios de negocio</li>
+    </ul>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="rail">
+    <nav aria-label="Secciones">
+      <p class="title">En esta guía</p>
+      <ol>
+        <li><a href="#que-es">Qué es esto</a></li>
+        <li><a href="#arranque">Primer arranque</a></li>
+        <li><a href="#dia-a-dia">El día a día</a></li>
+        <li><a href="#embeber">Embeber el widget</a></li>
+        <li><a href="#interruptores">El interruptor y los dominios</a></li>
+        <li><a href="#panel">El panel de la agencia</a></li>
+        <li><a href="#observar">Ver qué está pasando</a></li>
+        <li><a href="#pruebas">Probar que sigue bien</a></li>
+        <li><a href="#seguridad">Seguridad</a></li>
+        <li><a href="#fallos">Cuando algo falla</a></li>
+        <li><a href="#comandos">Todos los comandos</a></li>
+        <li><a href="#docs">Los documentos</a></li>
+      </ol>
+    </nav>
+  </aside>
+
+  <main>
+
+    <section id="que-es">
+      <h2>Qué es esto</h2>
+      <p class="h2-note">El recorrido de un mensaje, de principio a fin</p>
+
+      <p>
+        Cuando alguien escribe en el widget, su mensaje atraviesa cinco piezas. Merece la pena
+        entender el recorrido, porque casi todo lo que vas a hacer con este sistema consiste en
+        cambiar <em>una</em> de ellas sin tocar las demás.
+      </p>
+
+      <div class="diagram wide" role="img"
+           aria-label="Recorrido: el navegador llama a nginx en el puerto 8011; nginx pasa al orquestador; el orquestador consulta la memoria en Postgres, los servicios de dominio (inventario, citas, políticas) y el gateway LiteLLM, que enruta a Ollama en local o a un proveedor de nube.">
+        <svg viewBox="0 0 700 290" xmlns="http://www.w3.org/2000/svg">
+          <!-- fila principal -->
+          <rect class="dg-box" x="4"   y="34" width="104" height="52" rx="4"/>
+          <text class="dg-t" x="56"  y="58" text-anchor="middle">Navegador</text>
+          <text class="dg-s" x="56"  y="74" text-anchor="middle">widget 25 KB</text>
+
+          <path class="dg-line" d="M108 60 H148"/>
+          <path class="dg-line" d="M142 55 l7 5 -7 5"/>
+
+          <rect class="dg-box" x="150" y="34" width="104" height="52" rx="4"/>
+          <text class="dg-t" x="202" y="58" text-anchor="middle">nginx</text>
+          <text class="dg-s" x="202" y="74" text-anchor="middle">:8011</text>
+
+          <path class="dg-line" d="M254 60 H294"/>
+          <path class="dg-line" d="M288 55 l7 5 -7 5"/>
+
+          <!-- interruptor 1 -->
+          <rect class="dg-box" x="296" y="24" width="118" height="72" rx="4"/>
+          <text class="dg-t" x="355" y="48" text-anchor="middle">Orquestador</text>
+          <text class="dg-s" x="355" y="66" text-anchor="middle">memoria +</text>
+          <text class="dg-s" x="355" y="82" text-anchor="middle">herramientas</text>
+
+          <path class="dg-line" d="M414 60 H454"/>
+          <path class="dg-line" d="M448 55 l7 5 -7 5"/>
+
+          <rect class="dg-box" x="456" y="34" width="104" height="52" rx="4"/>
+          <text class="dg-t" x="508" y="58" text-anchor="middle">LiteLLM</text>
+          <text class="dg-s" x="508" y="74" text-anchor="middle">:4000</text>
+
+          <path class="dg-line" d="M560 60 H600"/>
+          <path class="dg-line" d="M594 55 l7 5 -7 5"/>
+
+          <!-- interruptor 2 -->
+          <rect class="dg-swap" x="602" y="24" width="94" height="72" rx="4"/>
+          <text class="dg-l" x="649" y="16" text-anchor="middle">Intercambiable</text>
+          <text class="dg-t" x="649" y="48" text-anchor="middle">Modelo</text>
+          <text class="dg-s" x="649" y="66" text-anchor="middle">Ollama</text>
+          <text class="dg-s" x="649" y="82" text-anchor="middle">o nube</text>
+
+          <!-- almacenamiento -->
+          <path class="dg-dash" d="M355 96 V150"/>
+          <rect class="dg-box" x="286" y="152" width="138" height="50" rx="4"/>
+          <text class="dg-t" x="355" y="174" text-anchor="middle">Postgres</text>
+          <text class="dg-s" x="355" y="190" text-anchor="middle">memoria del chat</text>
+
+          <path class="dg-dash" d="M508 96 V150"/>
+          <rect class="dg-box" x="446" y="152" width="126" height="50" rx="4"/>
+          <text class="dg-t" x="509" y="174" text-anchor="middle">Redis</text>
+          <text class="dg-s" x="509" y="190" text-anchor="middle">caché</text>
+
+          <!-- nota de contrato -->
+          <path class="dg-dash" d="M202 86 V236 H340"/>
+          <text class="dg-l" x="348" y="232" >Contrato estable</text>
+          <text class="dg-s" x="348" y="250">POST /api/chat</text>
+          <text class="dg-s" x="348" y="266">→ { sessionId, reply, model, usage }</text>
+        </svg>
+      </div>
+      <p class="dg-cap wide" style="margin-bottom:26px">
+        La caja con borde de color es la pieza que puedes cambiar en caliente: local o nube,
+        sin tocar nada más. El contrato de <code>/api/chat</code> no se mueve.
+      </p>
+
+      <p>
+        La idea que sostiene el diseño es esa última línea: <strong>el contrato es estable</strong>.
+        El widget siempre manda lo mismo y siempre recibe lo mismo, así que puedes cambiar de
+        orquestador o de modelo sin tocar ni una línea de la web que lo embebe.
+      </p>
+    </section>
+
+    <section id="arranque">
+      <h2>Primer arranque</h2>
+      <p class="h2-note">El orden importa: cada paso deja listo lo que necesita el siguiente</p>
+
+      <ol class="steps">
+        <li>
+          <h3>Ten Ollama corriendo</h3>
+          <p>
+            El modelo local vive fuera de Docker, y con razón: en Apple Silicon los contenedores
+            <strong>no ven la GPU</strong>, así que un Ollama contenerizado iría solo por CPU.
+            Nativo usa Metal y va varias veces más rápido.
+          </p>
+          <pre><code>open -a Ollama            <span class="cmt"># o: brew services start ollama</span>
+curl -s localhost:11434/api/tags   <span class="cmt"># debe responder</span></code></pre>
+        </li>
+        <li>
+          <h3>Revisa el <code>.env</code></h3>
+          <p>
+            Se genera solo la primera vez. Si vas a usar un proveedor de nube, pon ahí la clave;
+            si te quedas en local, no hace falta tocar nada.
+          </p>
+        </li>
+        <li>
+          <h3>Lanza el arranque completo</h3>
+          <p>
+            Un solo comando: comprueba el entorno, levanta los siete servicios, descarga los
+            modelos, importa el workflow y termina con una prueba de humo de extremo a extremo.
+          </p>
+          <pre><code>make bootstrap</code></pre>
+          <p>
+            La primera vez tarda: son unos 8 GB de modelos. Al terminar deja el informe completo
+            en <code>logs/bootstrap-report.txt</code> y debe decir <code>BOOTSTRAP OK</code>.
+          </p>
+        </li>
+      </ol>
+
+      <div class="note">
+        <span class="tag">Ya está</span>
+        <p>
+          Abre <a href="http://localhost:8011/">localhost:8011</a>. Verás una página de prueba con
+          la burbuja del chat abajo a la derecha. <strong>La primera respuesta tarda 10-20 segundos</strong>
+          porque Ollama carga el modelo en memoria; a partir de ahí va rápido.
+        </p>
+      </div>
+    </section>
+
+    <section id="dia-a-dia">
+      <h2>El día a día</h2>
+      <p class="h2-note">Lo que vas a escribir el 90 % de las veces</p>
+
+      <pre><code>make up        <span class="cmt"># levantar</span>
+make down      <span class="cmt"># parar (conserva los datos)</span>
+make ps        <span class="cmt"># estado de los servicios</span>
+make logs      <span class="cmt"># seguir los logs</span>
+make smoke     <span class="cmt"># ¿sigue todo bien? 17 comprobaciones, 40 s</span></code></pre>
+
+      <h3>Probar el chat sin navegador</h3>
+      <p>
+        Repite la llamada con el mismo <code>sessionId</code> para continuar la conversación:
+        ahí es donde se ve si la memoria funciona.
+      </p>
+      <pre><code>curl -s http://localhost:8011/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"sessionId":"prueba1","message":"Hola, ¿quién eres?"}'</code></pre>
+
+      <div class="note">
+        <span class="tag">Un detalle que ahorra confusiones</span>
+        <p>
+          Mira siempre el campo <code>model</code> de la respuesta. Es la <strong>única</strong>
+          señal de qué modelo contestó de verdad: si el gateway tuvo que caer a un modelo de
+          reserva, el código HTTP seguirá siendo 200 y solo ese campo lo delata.
+        </p>
+      </div>
+    </section>
+
+    <section id="embeber">
+      <h2>Embeber el widget</h2>
+      <p class="h2-note">Una etiqueta al final del <code>&lt;body&gt;</code></p>
+
+      <pre><code>&lt;script
+  src="http://localhost:8011/widget/chat-widget.js"
+  data-api="http://localhost:8011/api"
+  data-title="Asistente"
+  data-subtitle="Responde en segundos"
+  data-color="#2563eb"
+  data-position="bottom-right"
+  data-greeting="Hola 👋 ¿en qué te ayudo?"
+  defer&gt;&lt;/script&gt;</code></pre>
+
+      <p>
+        Todo el widget vive dentro de un <strong>Shadow DOM</strong>, así que el CSS del sitio
+        anfitrión no puede romperlo ni al revés. No trae dependencias, no pide CSS aparte y pesa
+        25 KB sin comprimir.
+      </p>
+
+      <div class="note warn">
+        <span class="tag">Desde otro dominio hay que autorizarlo</span>
+        <p>
+          Añade el origen a <code>ALLOWED_ORIGINS</code> en el <code>.env</code> y recrea nginx
+          con <code>docker compose up -d --force-recreate nginx</code>. Si no, la petición
+          recibirá un <code>403 origin_not_allowed</code>: la lista de orígenes no es solo CORS,
+          es control de acceso de verdad.
+        </p>
+      </div>
+    </section>
+
+    <section id="interruptores">
+      <h2>El interruptor</h2>
+      <p class="h2-note">Cambia el modelo, no el contrato</p>
+
+      <pre><code>make switch-local     <span class="cmt"># Ollama en tu máquina</span>
+make switch-cloud     <span class="cmt"># el proveedor que tengas configurado</span></code></pre>
+      <p>
+        El orquestador solo conoce tres nombres —<code>chat-default</code>,
+        <code>chat-fast</code> y <code>chat-smart</code>— y el gateway decide a qué modelo
+        real corresponden. Cambiar de proveedor es editar un YAML; ni el widget ni la lógica
+        del chat se enteran.
+      </p>
+
+      <div class="note warn">
+        <span class="tag">Cuidado con un falso positivo</span>
+        <p>
+          En perfil <code>cloud</code> <strong>sin API key</strong>, el chat responde
+          igualmente con un 200: hay un fallback que desvía al modelo local. El campo
+          <code>model</code> de la respuesta es lo único que lo distingue.
+        </p>
+      </div>
+
+      <h3>Los tres dominios del negocio</h3>
+      <p>
+        Inventario, citas y políticas viven en contenedores separados y el chat los consulta
+        como herramientas. No se levantan solos: están en el perfil <code>agencia</code>.
+      </p>
+      <pre><code>make agencia-up        <span class="cmt"># los tres, con su base</span>
+make agencia-seed      <span class="cmt"># esquema y datos de prueba</span>
+make ingest-politicas  <span class="cmt"># indexa docs/politicas/ en el RAG</span>
+make agencia-down      <span class="cmt"># párralos y mira cómo degrada el chat</span></code></pre>
+      <p>
+        Apagar un dominio no rompe el chat: responde que ahora no puede consultarlo. Esa
+        degradación es un criterio de aceptación, no un efecto secundario.
+      </p>
+    </section>
+
+    <section id="panel">
+      <h2>El panel de la agencia</h2>
+      <p class="h2-note">Para ajustar cosas sin tocar código ni llamar a nadie</p>
+
+      <pre><code>make panel     <span class="cmt"># http://localhost:9010 · contraseña en .env</span></code></pre>
+
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Pantalla</th><th>Para qué</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Hoy</strong></td><td>Las citas del día y el stock de un vistazo</td></tr>
+            <tr><td><strong>Citas</strong></td><td>Ver y cancelar; cancelar libera el hueco al instante</td></tr>
+            <tr><td><strong>Horarios</strong></td><td>Horario semanal, duración de cita, asesores simultáneos y festivos</td></tr>
+            <tr><td><strong>Inventario</strong></td><td>Marcar vendido o apartado, cambiar precio y ubicación</td></tr>
+            <tr><td><strong>Nombres</strong></td><td>Añadir cómo escribe la gente cada modelo («tigan», «toureg»)</td></tr>
+            <tr><td><strong>Políticas</strong></td><td>Editar los documentos y reindexar el buscador</td></tr>
+            <tr><td><strong>Registro</strong></td><td>Quién cambió qué y cuándo</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        <strong>Todo surte efecto en la siguiente pregunta que reciba el chatbot.</strong>
+        No hay que reiniciar nada: los horarios se calculan al vuelo, el inventario se
+        consulta en cada petición, y guardar una política dispara el reindexado.
+      </p>
+
+      <div class="note stop">
+        <span class="tag">No lo publiques</span>
+        <p>
+          Es la pieza con más poder del stack: <strong>escribe</strong> en las bases del
+          negocio. Escucha solo en tu máquina, el edge no tiene ninguna ruta hacia él, y
+          aun así pide usuario y contraseña. Cada cambio queda registrado con quién lo hizo.
+        </p>
+      </div>
+    </section>
+
+    <section id="observar">
+      <h2>Ver qué está pasando</h2>
+      <p class="h2-note">Conversaciones, errores y la traza de una petición concreta</p>
+
+      <pre><code>make chats                  <span class="cmt"># últimas 20 conversaciones</span>
+make chat SID=&lt;session_id&gt;  <span class="cmt"># una conversación entera, con latencias</span>
+make errors                 <span class="cmt"># últimos errores, con su causa</span>
+make trace RID=&lt;request_id&gt; <span class="cmt"># un turno completo, de punta a punta</span>
+make logs-ui                <span class="cmt"># Dozzle: logs en el navegador</span></code></pre>
+
+      <p>
+        La llave que une todas las capas es el <code>request_id</code>: lo genera nginx, viaja al
+        orquestador en una cabecera y se guarda junto al mensaje. Con él,
+        <code>make trace</code> te devuelve en una sola consulta el mensaje, la respuesta, el modelo
+        real, los tokens, la latencia y el error si lo hubo.
+      </p>
+
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>Dónde mirar</th><th>Qué encuentras</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>make chats</code></td><td>Quién ha hablado, cuándo y con qué modelo</td></tr>
+            <tr><td><code>make errors</code></td><td>Los fallos con su etapa: validación, historial, modelo o guardado</td></tr>
+            <tr><td>Dozzle · <code>:9999</code></td><td>Logs de los siete contenedores en tiempo real, con búsqueda</td></tr>
+            <tr><td>LiteLLM · <code>:4000/ui</code></td><td>Coste, tokens y aciertos de caché por petición</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="pruebas">
+      <h2>Probar que sigue bien</h2>
+      <p class="h2-note">Dos redes de seguridad, con propósitos distintos</p>
+
+      <pre><code>make smoke            <span class="cmt"># 17 comprobaciones, 40 s, sin construir nada</span>
+make test             <span class="cmt"># 117 pruebas en contenedor, ~40 s</span>
+make test-fast        <span class="cmt"># las que no invocan al modelo</span>
+make test-security    <span class="cmt"># solo las regresiones de seguridad</span></code></pre>
+
+      <p>
+        <code>make smoke</code> responde a «¿está el stack en pie?». <code>make test</code> responde
+        a «¿se comporta bien, también en los bordes?»: contrato, memoria, aislamiento entre
+        sesiones, modelos, los tres dominios y las regresiones de seguridad. El contenedor de pruebas solo existe mientras corre y vive
+        <strong>dentro</strong> de la red interna, lo que le permite comprobar cosas que desde fuera
+        no se ven.
+      </p>
+
+      <div class="note">
+        <span class="tag">Si tocas el edge o el contrato</span>
+        <p>
+          Pasa <code>make test</code> antes de darlo por bueno. Y prueba a mano turnos cortos
+          y ambiguos («sí», «cuántos?»): ahí es donde se rompe, y es lo que las pruebas
+          automáticas no ven.
+        </p>
+      </div>
+    </section>
+
+    <section id="seguridad">
+      <h2>Seguridad</h2>
+      <p class="h2-note">Qué está protegido y qué no</p>
+
+      <p>Lo que el sistema ya hace por ti:</p>
+      <ul>
+        <li>El puerto 8011 escucha <strong>solo en tu Mac</strong>. Nadie de la red local puede usar el chat.</li>
+        <li>Un origen no autorizado recibe <code>403</code> <em>antes</em> de que el modelo se ejecute, así que no puede gastarte tokens.</li>
+        <li>Rate-limit de 20 peticiones por minuto y por IP, y cuerpos limitados a 16 KB.</li>
+        <li>Ninguna clave de proveedor sale del contenedor del gateway.</li>
+        <li>El widget pinta la respuesta del modelo como texto, nunca como HTML: un modelo inducido a devolver <code>&lt;script&gt;</code> no ejecuta nada.</li>
+      </ul>
+
+      <div class="note stop">
+        <span class="tag">Lo que NO tienes</span>
+        <p>
+          <strong>No hay autenticación de usuario final.</strong> Es un widget público por diseño.
+          Mientras el puerto sea local, da igual. Si algún día pones
+          <code>PUBLIC_BIND=0.0.0.0</code> para probar desde el móvil, recuerda que cualquiera en
+          esa red podrá usar el chat y gastar tu cuota.
+        </p>
+      </div>
+
+      <p>
+        La auditoría completa —13 hallazgos, con la evidencia de cada uno y por qué se arregló o
+        se aceptó— está en <code>docs/SECURITY.md</code>. Cada arreglo tiene una prueba que impide
+        que se reabra.
+      </p>
+    </section>
+
+    <section id="fallos">
+      <h2>Cuando algo falla</h2>
+      <p class="h2-note">Los casos que de verdad se dan</p>
+
+      <div class="tablewrap wide">
+        <table>
+          <thead>
+            <tr><th>Lo que ves</th><th>Qué pasa</th><th>Qué hacer</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>La primera respuesta tarda 20 s</td>
+              <td>Ollama está cargando el modelo en memoria</td>
+              <td>Normal. Las siguientes van en 1-2 s</td>
+            </tr>
+            <tr>
+              <td><code>403 origin_not_allowed</code></td>
+              <td>El origen de la web no está autorizado</td>
+              <td>Añádelo a <code>ALLOWED_ORIGINS</code> y recrea nginx</td>
+            </tr>
+            <tr>
+              <td><code>429</code></td>
+              <td>Se superó el rate-limit por IP</td>
+              <td>Espera un minuto o sube <code>CHAT_RATE_LIMIT</code></td>
+            </tr>
+            <tr>
+              <td><code>502 upstream_error</code></td>
+              <td>El gateway o el modelo no respondieron</td>
+              <td><code>make errors</code> te dice en qué etapa falló</td>
+            </tr>
+            <tr>
+              <td>Desde otro equipo no conecta</td>
+              <td>El puerto es local a propósito</td>
+              <td>Es el comportamiento correcto. Ver <em>Seguridad</em></td>
+            </tr>
+            <tr>
+              <td>Responde, pero con el modelo local</td>
+              <td>Estás en perfil nube sin API key: saltó el fallback</td>
+              <td>Pon la clave en <code>.env</code> y <code>make switch-cloud</code></td>
+            </tr>
+            <tr>
+              <td>Un servicio no llega a <em>healthy</em></td>
+              <td>Depende del servicio</td>
+              <td><code>make logs</code>, o Dozzle si prefieres buscar</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        Si nada de esto encaja, <code>make bootstrap</code> se puede volver a ejecutar tantas veces
+        como haga falta: es idempotente y deja un informe completo en
+        <code>logs/bootstrap-report.txt</code>.
+      </p>
+    </section>
+
+    <section id="comandos">
+      <h2>Todos los comandos</h2>
+      <p class="h2-note">Lo mismo que devuelve <code>make help</code></p>
+
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Comando</th><th>Qué hace</th></tr></thead>
+          <tbody>
+            <tr><td><code>make bootstrap</code></td><td>De cero a chat funcionando, con informe</td></tr>
+            <tr><td><code>make up</code> / <code>down</code></td><td>Levantar y parar (los datos se conservan)</td></tr>
+            <tr><td><code>make ps</code> / <code>logs</code></td><td>Estado y logs de los servicios</td></tr>
+            <tr><td><code>make smoke</code></td><td>17 comprobaciones de extremo a extremo</td></tr>
+            <tr><td><code>make test</code></td><td>117 pruebas en contenedor</td></tr>
+            <tr><td><code>make panel</code></td><td>Panel de administración de la agencia</td></tr>
+            <tr><td><code>make agencia-up</code> / <code>agencia-seed</code></td><td>Levantar y cargar los dominios del negocio</td></tr>
+            <tr><td><code>make switch-local</code> / <code>switch-cloud</code></td><td>Cambiar de modelo</td></tr>
+            <tr><td><code>make chats</code> / <code>chat</code> / <code>errors</code> / <code>trace</code></td><td>Consola de conversaciones y errores</td></tr>
+            <tr><td><code>make logs-ui</code></td><td>Abre Dozzle en el navegador</td></tr>
+            <tr><td><code>make backup</code> / <code>restore</code></td><td>Respaldar y restaurar</td></tr>
+            <tr><td><code>make migrate</code></td><td>Aplicar cambios de esquema a un stack ya levantado</td></tr>
+            <tr><td><code>make pull-models</code></td><td>Descargar los modelos de Ollama</td></tr>
+            <tr><td><code>make down-hard</code></td><td><strong>Destructivo:</strong> borra también los volúmenes</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="docs">
+      <h2>Los documentos</h2>
+      <p class="h2-note">Esta guía es la entrada; cada uno responde a otra pregunta</p>
+
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Documento</th><th>Cuándo abrirlo</th></tr></thead>
+          <tbody>
+            <tr><td><code>README.md</code></td><td>Referencia rápida, estructura del repositorio</td></tr>
+            <tr><td><code>docs/API.md</code></td><td>El contrato exacto: campos, errores y límites</td></tr>
+            <tr><td><code>docs/RUNBOOK.md</code></td><td>Operación y diagnóstico, tarea por tarea</td></tr>
+            <tr><td><code>docs/SECURITY.md</code></td><td>La auditoría: 13 hallazgos con su evidencia</td></tr>
+            <tr><td><code>docs/DEPLOY.md</code></td><td><strong>Cómo replicarlo en otro entorno</strong>, paso a paso</td></tr>
+            <tr><td><code>docs/TESTS.md</code></td><td>Qué cubre cada prueba, y qué no cubre ninguna</td></tr>
+            <tr><td><code>docs/PLAN.md</code></td><td>Por qué está construido así; las decisiones y sus motivos</td></tr>
+            <tr><td><code>docs/STREAMING.md</code></td><td>Cómo activar las respuestas token a token</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  <div class="shell">
+    <p>
+      Chatbot embebible local · LiteLLM + Ollama sobre Docker Compose ·
+      Guía actualizada el 9 de septiembre de 2026
+    </p>
+  </div>
+</footer>

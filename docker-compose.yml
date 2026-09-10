@@ -1,0 +1,576 @@
+# Chatbot embebible — LiteLLM + Ollama sobre Docker Compose
+# Punto de entrada publico unico: nginx en ${PUBLIC_PORT} (por defecto 8011).
+# Todo lo demas escucha solo en loopback o solo en la red interna.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  # Fase 9 prometia cap_drop: [ALL] y nunca llego a aplicarse. Se aplica aqui como
+  # base; los servicios que necesitan alguna capacidad la recuperan con cap_add.
+  cap_drop:
+    - ALL
+
+networks:
+  chatnet:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  agenciadata:
+
+services:
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Datos
+  # ─────────────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-postgres
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    cap_add:
+      # el entrypoint ajusta el dueno del directorio de datos y hace gosu postgres
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+      - FOWNER
+    networks: [chatnet]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      TZ: ${TZ}
+      # Consumidas por el script de initdb
+      LITELLM_DB_NAME: ${LITELLM_DB_NAME}
+      LITELLM_DB_USER: ${LITELLM_DB_USER}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
+      CHATBOT_DB_NAME: ${CHATBOT_DB_NAME}
+      CHATBOT_DB_USER: ${CHATBOT_DB_USER}
+      CHATBOT_DB_PASSWORD: ${CHATBOT_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./services/postgres/initdb:/docker-entrypoint-initdb.d:ro
+      # DDL compartido entre initdb y scripts/migrate.sh (no va en initdb.d: ahi
+      # postgres lo ejecutaria contra la base equivocada y como superusuario).
+      # Se monta el DIRECTORIO, no el fichero: un bind mount de fichero suelto se
+      # queda pegado al inodo antiguo en cuanto alguien reescribe el fichero, y el
+      # contenedor sigue viendo la version vieja sin dar ningun error.
+      - ./services/postgres:/schema:ro
+    # Descomentar solo para depurar con un cliente externo:
+    # ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  redis:
+    image: redis:7-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-redis
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    cap_add:
+      # el entrypoint ajusta el dueno de /data y hace gosu redis; sin DAC_OVERRIDE
+      # ni FOWNER falla con "Permission denied" sobre ./appendonlydir
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+      - FOWNER
+    networks: [chatnet]
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1",
+              "--requirepass", "${REDIS_PASSWORD}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      TZ: ${TZ}
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Gateway de modelos — la unica pieza que conoce a los proveedores
+  # ─────────────────────────────────────────────────────────────────────────
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-litellm
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    command:
+      - "--config"
+      - "/app/config/config.${LLM_PROFILE}.yaml"
+      - "--port"
+      - "${LITELLM_PORT}"
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+      LITELLM_LOG: ${LITELLM_LOG}
+      DATABASE_URL: postgresql://${LITELLM_DB_USER}:${LITELLM_DB_PASSWORD}@postgres:5432/${LITELLM_DB_NAME}
+      STORE_MODEL_IN_DB: "True"
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL}
+      OLLAMA_FAST_MODEL: ${OLLAMA_FAST_MODEL}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      OR_SITE_URL: ${OPENROUTER_SITE_URL}
+      OR_APP_NAME: ${OPENROUTER_APP_NAME}
+      CLOUD_CHAT_MODEL: ${CLOUD_CHAT_MODEL}
+      CLOUD_FAST_MODEL: ${CLOUD_FAST_MODEL}
+      CLOUD_SMART_MODEL: ${CLOUD_SMART_MODEL}
+      TZ: ${TZ}
+    volumes:
+      - ./services/litellm:/app/config:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${LITELLM_PORT}:${LITELLM_PORT}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:${LITELLM_PORT}/health/liveliness', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Orquestador
+  # ─────────────────────────────────────────────────────────────────────────
+  # ─────────────────────────────────────────────────────────────────────────
+  # Orquestador
+  # ─────────────────────────────────────────────────────────────────────────
+  # Recibe /api/chat, mantiene la memoria de conversacion y decide que
+  # herramientas consultar. Es la unica implementacion: n8n se retiro por su
+  # licencia fair-code (ver docs/PLAN.md, Fase 17).
+  orchestrator:
+    build:
+      context: ./services/orchestrator
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-orchestrator:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-orchestrator
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DATABASE_URL: postgresql://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
+      LITELLM_BASE_URL: http://litellm:${LITELLM_PORT}/v1
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      CHAT_MODEL: chat-default
+      CHAT_SYSTEM_PROMPT: ${CHAT_SYSTEM_PROMPT}
+      CHAT_HISTORY_TURNS: ${CHAT_HISTORY_TURNS}
+      CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS}
+      # Herramientas (Fase 13). Vaciar TOOLS_ENABLED devuelve el chat a modo
+      # conversacion pura, sin tocar nada mas.
+      TOOLS_ENABLED: ${TOOLS_ENABLED}
+      TOOLS_MAX_ITER: ${TOOLS_MAX_ITER}
+      TOOLS_TIMEOUT: ${TOOLS_TIMEOUT}
+      CATALOGO_URL: ${CATALOGO_URL}
+      APPOINTMENTS_URL: ${APPOINTMENTS_URL}
+      POLICIES_URL: ${POLICIES_URL}
+      TZ: ${TZ}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Bloque de la agencia (Fases 13-16) — perfil "agencia"
+  # ─────────────────────────────────────────────────────────────────────────
+  # Base propia del negocio, SEPARADA de la base del chat. Tres bases dentro,
+  # una por dominio, con un rol cada una y sin permisos cruzados: si un servicio
+  # se compromete, no puede leer los datos de los otros dos.
+  # Imagen con pgvector porque el RAG de politicas lo necesita; postgres:17-alpine
+  # no lo trae.
+  agencia-db:
+    image: pgvector/pgvector:pg17
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-agencia-db
+    profiles: ["agencia"]
+    restart: unless-stopped
+    <<: *hardening
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+      - FOWNER
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      POSTGRES_USER: ${AGENCIA_DB_USER}
+      POSTGRES_PASSWORD: ${AGENCIA_DB_PASSWORD}
+      POSTGRES_DB: ${AGENCIA_DB_USER}
+      TZ: ${TZ}
+      CAT_DB_NAME: ${CAT_DB_NAME}
+      CAT_DB_USER: ${CAT_DB_USER}
+      CAT_DB_PASSWORD: ${CAT_DB_PASSWORD}
+      CITAS_DB_NAME: ${CITAS_DB_NAME}
+      CITAS_DB_USER: ${CITAS_DB_USER}
+      CITAS_DB_PASSWORD: ${CITAS_DB_PASSWORD}
+      POL_DB_NAME: ${POL_DB_NAME}
+      POL_DB_USER: ${POL_DB_USER}
+      POL_DB_PASSWORD: ${POL_DB_PASSWORD}
+    volumes:
+      - agenciadata:/var/lib/postgresql/data
+      - ./services/agencia-db/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  # Catálogo y existencias (Fase 19). Genérico: sirve a una agencia, una barbería,
+  # un taller o una tienda. Lo que cambia entre negocios son los datos y el
+  # vocabulario, no este servicio.
+  catalogo:
+    build:
+      context: ./services/catalogo
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-catalogo:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-catalogo
+    profiles: ["agencia"]
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DATABASE_URL: postgresql://${CAT_DB_USER}:${CAT_DB_PASSWORD}@agencia-db:5432/${CAT_DB_NAME}
+      # Vocabulario del vertical. En la Fase 20 vendrá de la config del cliente.
+      VOC_ITEM: ${VOC_ITEM:-vehículo}
+      VOC_ITEMS: ${VOC_ITEMS:-vehículos}
+      VOC_CATEGORIA: ${VOC_CATEGORIA:-modelo}
+      VOC_NOMBRE: ${VOC_NOMBRE:-versión}
+      OCULTAR_CONTEO: ${OCULTAR_CONTEO:-true}
+      TZ: ${TZ}
+    depends_on:
+      agencia-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  # Citas (Fase 15). Base propia: el inventario no puede leer datos personales.
+  appointments:
+    build:
+      context: ./services/appointments
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-appointments:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-appointments
+    profiles: ["agencia"]
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DATABASE_URL: postgresql://${CITAS_DB_USER}:${CITAS_DB_PASSWORD}@agencia-db:5432/${CITAS_DB_NAME}
+      TZ: ${TZ}
+    depends_on:
+      agencia-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  # Politicas / RAG (Fase 16). Unico dominio donde la busqueda semantica aplica.
+  policies:
+    build:
+      context: ./services/policies
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-policies:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-policies
+    profiles: ["agencia"]
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DATABASE_URL: postgresql://${POL_DB_USER}:${POL_DB_PASSWORD}@agencia-db:5432/${POL_DB_NAME}
+      LITELLM_BASE_URL: http://litellm:${LITELLM_PORT}/v1
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      EMBED_MODEL: ${EMBED_MODEL}
+      RAG_TOP_K: ${RAG_TOP_K}
+      RAG_MIN_SCORE: ${RAG_MIN_SCORE}
+      CORPUS_DIR: /corpus
+      TZ: ${TZ}
+    volumes:
+      - ./docs/politicas:/corpus:ro
+    depends_on:
+      agencia-db:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8092/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  # Panel de administracion (perfil "agencia").
+  # ESCRIBE en las bases del negocio, asi que NO se publica detras del edge: nginx
+  # no tiene ninguna ruta hacia aqui. Solo loopback, y ademas con usuario y
+  # contraseña. Usa las credenciales POR DOMINIO que ya existen, para no crear un
+  # superrol que deshaga el aislamiento entre bases.
+  admin:
+    build:
+      context: ./services/admin
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-admin:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-admin
+    profiles: ["agencia"]
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      CAT_DATABASE_URL: postgresql://${CAT_DB_USER}:${CAT_DB_PASSWORD}@agencia-db:5432/${CAT_DB_NAME}
+      CITAS_DATABASE_URL: postgresql://${CITAS_DB_USER}:${CITAS_DB_PASSWORD}@agencia-db:5432/${CITAS_DB_NAME}
+      # Rol de SOLO LECTURA sobre la base del chat: el panel muestra las
+      # conversaciones, no las modifica.
+      CHAT_DATABASE_URL: postgresql://chat_ro:${CHAT_RO_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
+      POLICIES_URL: ${POLICIES_URL}
+      CORPUS_DIR: /corpus
+      ADMIN_USER: ${ADMIN_USER}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      TZ: ${TZ}
+    volumes:
+      # rw: el panel permite editar las politicas. Es el unico bind mount de
+      # escritura del stack.
+      - ./docs/politicas:/corpus
+    ports:
+      - "${PUBLIC_BIND:-127.0.0.1}:${ADMIN_PORT:-9010}:9010"
+    depends_on:
+      agencia-db:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:9010/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Pruebas (bajo demanda)
+  # ─────────────────────────────────────────────────────────────────────────
+  # NO se levanta con `make up`: vive en el perfil "test" y solo corre cuando se
+  # pide (`make test`). Corre DENTRO de chatnet, asi que ve los servicios por su
+  # nombre y puede comprobar cosas que desde el host no se ven.
+  tester:
+    build:
+      context: ./services/tester
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-tester:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-tester
+    profiles: ["test"]
+    restart: "no"
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      EDGE_URL: http://nginx:80
+      LITELLM_URL: http://litellm:${LITELLM_PORT}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      DATABASE_URL: postgresql://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      ALLOWED_ORIGIN: ${PUBLIC_BASE_URL}
+      CATALOGO_URL: ${CATALOGO_URL}
+      APPOINTMENTS_URL: ${APPOINTMENTS_URL}
+      POLICIES_URL: ${POLICIES_URL}
+      ADMIN_URL: http://admin:9010
+      ADMIN_USER: ${ADMIN_USER}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      TZ: ${TZ}
+    depends_on:
+      nginx:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Observabilidad (Fase 12)
+  # ─────────────────────────────────────────────────────────────────────────
+  # Visor de logs de los contenedores en el navegador. MIT, ~10 MB.
+  # SEGURIDAD: el socket de Docker es una llave maestra del host. Va montado en
+  # SOLO LECTURA y el puerto se publica SOLO en loopback — nunca como el 8011.
+  dozzle:
+    image: amir20/dozzle:v8.13.12
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-dozzle
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DOZZLE_NO_ANALYTICS: "true"
+      DOZZLE_FILTER: "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-chatbot}"
+      TZ: ${TZ}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:${DOZZLE_PORT:-9999}:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Presentacion
+  # ─────────────────────────────────────────────────────────────────────────
+  demo-site:
+    image: nginx:1.27-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-demo
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    cap_add:
+      # nginx arranca como root para bindear el 80 y luego baja a usuario 'nginx'
+      - CHOWN
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+      - DAC_OVERRIDE
+    networks: [chatnet]
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    volumes:
+      - ./services/demo-site/public:/usr/share/nginx/html:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-nginx
+    restart: unless-stopped
+    <<: *hardening
+    logging: *default-logging
+    cap_add:
+      # nginx arranca como root para bindear el 80 y luego baja a usuario 'nginx'
+      - CHOWN
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+      - DAC_OVERRIDE
+    networks: [chatnet]
+    environment:
+      # Solo se sustituyen las variables con prefijo NGX_ en las plantillas,
+      # para no destrozar las variables propias de nginx ($host, $http_origin, ...)
+      NGINX_ENVSUBST_FILTER: "^NGX_"
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+      NGX_CHAT_RATE_LIMIT: ${CHAT_RATE_LIMIT}
+      NGX_CHAT_MAX_BODY: ${CHAT_MAX_BODY}
+      NGX_CHAT_UPSTREAM: "http://orchestrator:8080/chat"
+      NGX_CHAT_STREAM_UPSTREAM: "http://orchestrator:8080/chat"
+      NGX_DEMO_UPSTREAM: "http://demo-site:80"
+      TZ: ${TZ}
+    volumes:
+      - ./services/nginx/templates:/etc/nginx/templates:ro
+      - ./services/nginx/conf.d/allowed_origins.map:/etc/nginx/conf.d/allowed_origins.map:ro
+      - ./services/widget/dist:/usr/share/nginx/html/widget:ro
+    ports:
+      # PUBLIC_BIND=127.0.0.1 por defecto: sin esto el chatbot queda accesible para
+      # CUALQUIER dispositivo de la red local, sin autenticacion y gastando tokens
+      # (dinero, si hay claves de nube). Ponlo a 0.0.0.0 solo a proposito.
+      - "${PUBLIC_BIND:-127.0.0.1}:${PUBLIC_PORT}:80"
+    depends_on:
+      demo-site:
+        condition: service_started
+      orchestrator:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 256m

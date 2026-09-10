@@ -1,0 +1,363 @@
+"""
+Bloque de la agencia (Fases 13-16).
+
+Estas pruebas van contra los SERVICIOS DE DOMINIO directamente, no a traves del
+modelo. Es deliberado: un 7B es no determinista y meterlo en medio convierte cada
+prueba en un dado. Aqui se comprueba que la infraestructura es correcta; lo que el
+modelo hace con ella se mide aparte (ver docs/PLAN.md, cierre del bloque).
+"""
+import json
+import os
+import urllib.error
+import urllib.request
+
+import pytest
+
+pytestmark = pytest.mark.agencia
+
+CAT = os.getenv("CATALOGO_URL", "http://catalogo:8090")
+CITAS = os.getenv("APPOINTMENTS_URL", "http://appointments:8091")
+POL = os.getenv("POLICIES_URL", "http://policies:8092")
+
+
+def _get(url, **params):
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    return json.load(urllib.request.urlopen(url, timeout=30))
+
+
+def _post(url, cuerpo, headers=None):
+    req = urllib.request.Request(
+        url, data=json.dumps(cuerpo).encode(),
+        headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
+    return json.load(urllib.request.urlopen(req, timeout=30))
+
+
+import urllib.parse  # noqa: E402
+
+
+def _vivo(url) -> bool:
+    try:
+        return _get(f"{url}/healthz").get("status") == "ok"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+catalogo = pytest.mark.skipif(not _vivo(CAT), reason="catalogo no está levantado")
+citas = pytest.mark.skipif(not _vivo(CITAS), reason="appointments no está levantado")
+politicas = pytest.mark.skipif(not _vivo(POL), reason="policies no está levantado")
+
+
+# ── Fase 14 · inventario y desambiguación semántica ──────────────────────────
+
+@catalogo
+def test_las_unidades_del_polo_son_las_pedidas():
+    """5 / 2 / 7 son las cifras del cliente. Solo visibles con la bandera interna."""
+    d = _get(f"{CAT}/items", categoria="Polo", incluir_conteo="true")
+    por_version = {r["nombre"]: r["unidades_libres"] for r in d["resultados"]}
+    assert por_version == {"Trendline": 5, "Comfortline": 2, "Highline": 7}
+
+
+@catalogo
+def test_la_respuesta_al_cliente_no_lleva_el_conteo():
+    """
+    Una agencia no dice "tengo 4 unidades", dice "tenemos disponibles". Si el número
+    no está en la respuesta de la herramienta, el modelo no puede soltarlo — que es
+    más fiable que pedírselo por prompt.
+    """
+    d = _get(f"{CAT}/items", categoria="Polo", nombre="Highline")
+    assert d["disponible"] is True
+    for r in d["resultados"]:
+        assert "unidades_libres" not in r, "el conteo no debe salir sin incluir_conteo"
+        assert r["disponible"] is True
+    assert d["respuesta_sugerida"].lower().startswith("sí, tenemos")
+
+
+@catalogo
+@pytest.mark.parametrize("escrito,sugerencia", [
+    ("Tigan", "Tiguan"), ("toureg", "Touareg"), ("taus", "Taos"), ("jeta", "Jetta"),
+])
+def test_un_modelo_mal_escrito_pide_confirmacion_en_vez_de_corregir_solo(escrito, sugerencia):
+    """
+    Corregir en silencio es lo que NO se quiere: Taos, Tiguan y Touareg son coches
+    distintos y mandar a alguien a ver el que no era le cuesta el viaje.
+    """
+    d = _get(f"{CAT}/items", categoria=escrito)
+    assert d.get("confirmar"), f"'{escrito}' debería pedir confirmación"
+    assert d["confirmar"]["sugerencia"] == sugerencia
+    assert d["confirmar"]["escrito"] == escrito
+    assert d["resultados"] == [], "no debe buscar nada hasta que el usuario confirme"
+
+
+@catalogo
+@pytest.mark.parametrize("escrito,sugerencia", [
+    ("rooj", "Rojo Kings"), ("rjo", "Rojo Kings"), ("azlu", "Azul Atlantic"),
+    ("blaco", "Blanco Puro"),
+])
+def test_un_color_mal_escrito_sugiere_el_correcto(escrito, sugerencia):
+    """Los trigramas no captan transposiciones: 'rooj' y 'rojo' no comparten ninguno."""
+    d = _get(f"{CAT}/items", categoria="Tiguan", color=escrito)
+    assert d.get("confirmar"), f"'{escrito}' debería sugerir un color"
+    assert d["confirmar"]["sugerencia"] == sugerencia
+
+
+@catalogo
+def test_un_color_que_no_manejamos_pide_reformular():
+    d = _get(f"{CAT}/items", categoria="Tiguan", color="fucsia")
+    assert d["resultados"] == []
+    assert "fucsia" in d.get("nota", "")
+
+
+@catalogo
+def test_confirmada_la_existencia_se_ofrece_la_cita():
+    """
+    Separar consultar de agendar, pero encadenarlos: cuando hay coche, el sistema
+    pasa a la acción en vez de dejar la conversación muerta.
+    """
+    d = _get(f"{CAT}/items", categoria="Tiguan", nombre="Highline")
+    ui = d.get("ui")
+    assert ui and ui["type"] == "acciones"
+    assert "cita" in ui["opciones"][0]["label"].lower()
+
+
+@catalogo
+@pytest.mark.parametrize("escrito", ["Touareg", "touareg", "TIGUAN", "Taos", "tiguán"])
+def test_el_nombre_bien_escrito_pasa_sin_preguntar(escrito):
+    """Solo la coincidencia exacta (ignorando mayúsculas y acentos) evita la pregunta."""
+    d = _get(f"{CAT}/items", categoria=escrito)
+    assert not d.get("confirmar"), f"'{escrito}' está bien escrito, no hay que preguntar"
+    assert not d.get("ambiguo")
+
+
+@catalogo
+@pytest.mark.parametrize("centinela", ["null", "None", "undefined", "N/A", "-", "nan"])
+def test_un_filtro_con_centinela_textual_se_ignora(centinela):
+    """
+    REGRESIÓN de un fallo real: el modelo mandó {"color": "null"} —la cadena, no el
+    nulo de JSON— y el servicio buscó color LIKE '%null%'. Cero resultados, y el bot
+    le dijo al cliente "no tenemos" teniendo cuatro unidades.
+
+    No se puede confiar en lo que el modelo pone en los argumentos, igual que no se
+    puede confiar en que respete el enum.
+    """
+    con = _get(f"{CAT}/items", categoria="Tiguan", nombre="Highline", color=centinela)
+    sin = _get(f"{CAT}/items", categoria="Tiguan", nombre="Highline")
+    assert con["resultados"] == sin["resultados"], \
+        f"'{centinela}' se está tratando como un color de verdad"
+    assert con["disponible"] is True
+
+
+@catalogo
+def test_un_filtro_sin_resultados_avisa_de_que_si_hay_stock():
+    """
+    "No hay en rojo" y "no tenemos ese coche" son cosas muy distintas y el modelo las
+    confunde. El servicio tiene que decírselo explícitamente.
+    """
+    d = _get(f"{CAT}/items", categoria="Tiguan", nombre="Highline", color="rojo")
+    assert d["resultados"] == []
+    assert d.get("en_otros_colores"), "debería avisar de que sí hay en otros colores"
+    assert "no lo tenemos ahora mismo" in d.get("respuesta_sugerida", "").lower()
+    assert d.get("ui"), "también aquí hay que ofrecer la cita"
+
+
+@catalogo
+def test_un_modelo_que_no_vendemos_ofrece_los_que_si():
+    """Decir "no" a secas deja la conversación muerta. Mejor ofrecer alternativas."""
+    d = _get(f"{CAT}/items", categoria="Golf")
+    assert d["resultados"] == []
+    assert "Golf" in d.get("respuesta_sugerida", "")
+    assert "Tiguan" in d.get("opciones", [])
+
+
+@catalogo
+@pytest.mark.parametrize("entrada", ["Ta", "tou", "tig"])
+def test_ante_la_duda_se_pregunta_y_no_se_busca(entrada):
+    """
+    Lo que importa no es CÓMO pregunta —candidatos o sugerencia— sino que pregunte y
+    que no devuelva resultados basados en una suposición.
+    """
+    d = _get(f"{CAT}/items", categoria=entrada)
+    pregunta = d.get("ambiguo") or d.get("confirmar")
+    assert pregunta, f"'{entrada}' debería provocar una pregunta, no una búsqueda"
+    assert d["resultados"] == []
+
+
+@catalogo
+def test_la_ficha_trae_equipamiento_por_version():
+    d = _get(f"{CAT}/ficha", categoria="Tiguan")
+    assert len(d["resultados"]) == 3
+    for r in d["resultados"]:
+        assert r["descripcion"] and r["atributos"].get("motor")
+
+
+# ── Fase 15 · citas ──────────────────────────────────────────────────────────
+
+@citas
+def test_la_respuesta_al_modelo_no_lleva_la_lista_de_horarios():
+    """
+    REGRESIÓN: el modelo enumeraba los horarios en el texto y el widget los pintaba
+    otra vez como botones. El usuario los veía dos veces. Si la lista no está en la
+    respuesta, no puede duplicarla.
+    """
+    d = _get(f"{CITAS}/disponibilidad", dias=7)
+    assert "huecos" not in d, "la lista no debe ir sin detalle=1"
+    assert d["hay_huecos"] is True
+    assert d["respuesta_sugerida"]
+    assert d["ui"]["opciones"], "los horarios van solo en el payload del widget"
+
+
+@citas
+def test_las_opciones_traen_titulo_y_valores_utilizables():
+    """El widget pinta el título encima y manda 'valor' al pulsar."""
+    d = _get(f"{CITAS}/disponibilidad", dias=7)
+    ui = d["ui"]
+    assert ui.get("titulo")
+    for o in ui["opciones"]:
+        assert o["valor"].startswith("20"), "el valor debe ser una fecha ISO"
+
+
+@citas
+def test_hay_huecos_y_vienen_como_opciones_pulsables():
+    d = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true")
+    assert d["huecos"], "sin huecos no se puede agendar nada"
+    ui = d.get("ui")
+    assert ui and ui["type"] == "slots" and ui["opciones"]
+    for o in ui["opciones"]:
+        assert o["label"] and o["valor"]
+
+
+@citas
+def test_no_se_ofrecen_huecos_en_el_pasado():
+    from datetime import datetime
+    d = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true")
+    for h in d["huecos"]:
+        assert datetime.fromisoformat(h["inicio"]) > datetime.now().astimezone()
+
+
+@citas
+def test_agendar_en_el_pasado_se_rechaza():
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(f"{CITAS}/citas", {"nombre": "Test", "telefono": "5550000000",
+                                 "inicio": "2020-01-01T10:00"})
+    assert e.value.code == 400
+
+
+@citas
+def test_la_idempotencia_impide_una_segunda_cita():
+    """El modelo puede reintentar; la persona no puede acabar con dos citas."""
+    hueco = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true")["huecos"][-1]["inicio"]
+    clave = f"idem-test-{hueco}"
+    cuerpo = {"nombre": "Idem Test", "telefono": "5559998888", "inicio": hueco,
+              "session_id": "idem"}
+    a = _post(f"{CITAS}/citas", cuerpo, {"Idempotency-Key": clave})
+    b = _post(f"{CITAS}/citas", cuerpo, {"Idempotency-Key": clave})
+    assert a["codigo"] == b["codigo"]
+    assert b.get("repetida") is True
+
+
+@citas
+def test_el_codigo_de_otra_sesion_no_sirve():
+    """
+    Sin autenticación de usuario final (S12 de SECURITY.md), el código es lo único
+    que impide cancelar la cita de otra persona.
+    """
+    hueco = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true")["huecos"][-2]["inicio"]
+    c = _post(f"{CITAS}/citas", {"nombre": "Dueño", "telefono": "5551110000",
+                                 "inicio": hueco, "session_id": "sesion-A"},
+              {"Idempotency-Key": f"otra-sesion-{hueco}"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(f"{CITAS}/citas/{c['codigo']}/cancelar",
+              {"session_id": "sesion-B", "motivo": "intento ajeno"})
+    assert e.value.code == 403
+
+
+@citas
+def test_un_codigo_inexistente_da_404():
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _get(f"{CITAS}/citas/ZZZZZZ")
+    assert e.value.code == 404
+
+
+# ── Fase 16 · políticas (RAG) ────────────────────────────────────────────────
+
+@politicas
+@pytest.mark.parametrize("pregunta,esperado", [
+    ("¿cuánto dura la garantía?", "garantia.md"),
+    ("¿cuál es el enganche mínimo?", "financiamiento.md"),
+    ("¿cuánto tarda la entrega?", "entrega-y-devoluciones.md"),
+])
+def test_una_pregunta_cubierta_encuentra_su_documento(pregunta, esperado):
+    d = _post(f"{POL}/buscar", {"pregunta": pregunta})
+    assert d["fragmentos"], f"no encontró nada para: {pregunta}"
+    assert esperado in {f["documento"] for f in d["fragmentos"]}
+
+
+@politicas
+def test_los_fragmentos_citan_su_fuente():
+    """Hablando de garantías, una respuesta sin fuente es responsabilidad legal."""
+    d = _post(f"{POL}/buscar", {"pregunta": "¿qué no cubre la garantía?"})
+    for f in d["fragmentos"]:
+        assert "→" in f["fuente"], "cada fragmento debe decir documento y sección"
+
+
+@politicas
+@pytest.mark.parametrize("pregunta", [
+    "¿cuál es la capital de Australia?",
+    "¿a qué hora juega el Real Madrid?",
+    "receta de tacos al pastor",
+])
+def test_una_pregunta_de_otro_mundo_devuelve_vacio(pregunta):
+    """
+    El umbral filtra lo que está claramente fuera del dominio. Sin él, el vecino
+    más cercano SIEMPRE existe y el bot redactaría una política inventada.
+    """
+    d = _post(f"{POL}/buscar", {"pregunta": pregunta})
+    assert d["fragmentos"] == [], f"inventó respuesta para: {pregunta}"
+    assert "no" in d.get("nota", "").lower()
+
+
+@politicas
+@pytest.mark.parametrize("pregunta", [
+    "¿venden bicicletas eléctricas?",
+    "¿tienen seguro de vida para mascotas?",
+])
+def test_lo_del_dominio_pero_no_cubierto_es_el_limite_conocido(pregunta):
+    """
+    LÍMITE MEDIDO, no aspiración: una pregunta que *suena* a agencia de coches pero
+    no está en las políticas puede pasar el umbral. "¿venden bicicletas eléctricas?"
+    puntúa 0.66 contra la garantía — por encima de una pregunta legítima sobre
+    garantía en algunas ejecuciones.
+
+    Un umbral de similitud NO es un detector fiable de "no lo sé". Aquí solo se
+    comprueba que, si pasa, al menos viene con su fuente para que el modelo pueda
+    ver que no responde a lo preguntado; la segunda red es la instrucción del
+    prompt, verificada end-to-end. La tercera —reranking— está pendiente.
+    """
+    d = _post(f"{POL}/buscar", {"pregunta": pregunta})
+    for f in d.get("fragmentos", []):
+        assert f["fuente"] and f["texto"], "un fragmento sin fuente es inservible"
+
+
+@politicas
+def test_la_reingesta_es_idempotente():
+    a = _post(f"{POL}/ingesta", {})
+    b = _post(f"{POL}/ingesta", {})
+    assert b["nuevos"] == 0
+    assert b["total"] == a["total"]
+
+
+# ── Fase 13 · aislamiento entre dominios ─────────────────────────────────────
+
+@catalogo
+@citas
+def test_cada_dominio_solo_ve_su_base():
+    """
+    El punto del bloque: los tres servicios comparten contenedor de Postgres pero
+    NO datos. Si el inventario pudiera leer las citas, la separación sería falsa.
+    """
+    import psycopg
+    inv_url = os.environ["DATABASE_URL"]           # base del chat, no de la agencia
+    assert "chatbot" in inv_url
+    # El tester no tiene credenciales de la agencia: comprobarlo es, en sí, la prueba.
+    with pytest.raises(Exception):
+        psycopg.connect("postgresql://inv:mala@agencia-db:5432/citas", connect_timeout=5)

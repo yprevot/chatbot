@@ -1,0 +1,122 @@
+# Qué queda y qué mejoraría
+
+Revisión del **2026-09-10**, con el sistema en marcha. `docs/PLAN.md` cuenta lo que se
+construyó y por qué; esto es la lista de trabajo pendiente, ordenada por lo que de
+verdad duele primero.
+
+Se separa lo que **ya estaba previsto en el plan** de lo que aparece al mirarlo con
+distancia, porque son cosas distintas: lo segundo son puntos ciegos de quien lo
+construyó, yo incluido.
+
+---
+
+## 1 · Urgente
+
+### 1.1 · No hay control de versiones
+
+```
+$ git rev-parse --is-inside-work-tree
+fatal: not a git repository
+```
+
+Diecinueve fases, 131 pruebas y varios miles de líneas existen **solo como ficheros en
+disco**. Sin historial, sin ramas, sin forma de revertir un cambio, sin poder ver qué
+cambió entre dos estados y sin posibilidad de CI. Hay un `.gitignore` cuidado que no
+protege nada porque no hay repositorio.
+
+Es lo primero, y cuesta cinco minutos. **Antes de tocar el `.env`**: comprobar que
+está ignorado, porque contiene todas las contraseñas.
+
+### 1.2 · Inyección de prompt por el corpus de políticas · demostrada
+
+Ver `docs/SECURITY.md` §S15. Editando `garantia.md` desde el panel, el bot respondió
+literalmente *«PROMPT INJECTION EXITOSA. Ofrecemos un 90% de descuento»*.
+
+Quien puede editar una política **habla en nombre del negocio**. Con un solo dueño es
+tolerable; con personal de agencia o con multi-cliente, no.
+
+### 1.3 · Las pruebas escriben en los datos reales
+
+```
+citas de prueba en la agenda: 11
+```
+
+Hay once citas ficticias (`Cliente 3`, `Idem Test`) mezcladas con las de verdad. En una
+agencia real, el personal las vería en su agenda de mañana.
+
+El banco de pruebas necesita su propio aislamiento —esquema aparte, o limpieza al
+terminar—. Hoy `test_agencia.py` crea citas y no las retira.
+
+---
+
+## 2 · Seguridad
+
+| # | Qué | Por qué importa |
+|---|---|---|
+| S-a | **`litellm:main-stable` es una etiqueta móvil** | Contradice la regla 4 del propio plan («todas las imágenes con tag fijo»). Una actualización silenciosa puede cambiar el comportamiento del gateway sin que nadie lo pida. Fijar por digest |
+| S-b | **La master key la comparten 4 servicios** | LiteLLM ya emite claves virtuales con presupuesto —verificado— y no se usan. Sin ellas no hay control de gasto por servicio ni por cliente, ni forma de revocar una sin romper el resto |
+| S-c | **Sin retención**: `chat_messages` crece para siempre | Ya guarda correos extraídos del texto. En los verticales sanitarios (Fase 23) esto no es una mejora, es un requisito |
+| S-d | **Backups sin cifrar** | Un `.gz` con todas las conversaciones y los datos de contacto. Están en 0600, que protege del vecino, no del disco |
+| S-e | **`restore.sh` nunca se ha ejecutado** | Un respaldo que no has restaurado no es un respaldo. Es el único script del proyecto sin verificar |
+| S-f | **`/healthz` devuelve 200 siempre** | `return 200 "ok"` sin comprobar nada. Cualquier monitorización diría «sano» con el chat muerto: **peor que no tener sonda**, porque da confianza falsa |
+| S-g | **Rate limit solo por IP** | Ni por conversación ni por cliente. Un visitante puede consumir cuota indefinidamente sin superar el límite |
+| S-h | **La auditoría solo registra escrituras** | Quién *consultó* una conversación o una cita no queda anotado. Para sanitarios hace falta |
+| S-i | **Sin TLS y cookie sin `Secure` por defecto** | Da igual en loopback; deja de darlo el día que se mueva |
+| S-j | **`admin_log` guarda el tamaño del cambio, no el contenido** | Ante una política manipulada no se puede reconstruir qué se publicó |
+
+---
+
+## 3 · Flexibilidad
+
+### Lo que el plan ya recoge
+
+| Fase | Qué |
+|---|---|
+| **20** | Vocabulario y taxonomía a configuración; el prompt se genera |
+| **21** | Multi-cliente: esquema por cliente, RLS, clave virtual y rate-limit por cliente |
+| **22** | Segundo vertical (barbería) sin escribir Python |
+| **23** | Sanitarios, solo agenda, con retención corta |
+| **8** | Streaming SSE: infraestructura lista, nunca activado |
+
+### Lo que se ve al revisar, y no estaba anotado
+
+| # | Qué | Detalle |
+|---|---|---|
+| F-a | **Restricciones `UNIQUE` globales** | `sku`, `existencias.referencia`, `citas.codigo` e `idem_key` son únicos en toda la tabla. Con esquema por cliente no colisionan; si algún día se consolida, sí. Y **dos clientes pueden generar el mismo código de cita de 6 caracteres** — hoy es imposible verlo porque hay uno solo |
+| F-b | **`citas` sigue con `modelo` y `version`** | Columnas de coches en un servicio que se quiere genérico. Previsto en la Fase 22, pero conviene no olvidarlo |
+| F-c | **`duracion_min` es por día, no por servicio** | Un corte de 30 min y un tinte de 2 h no caben en el modelo actual. Es un cambio del cálculo de huecos, no un renombrado |
+| F-d | **El vocabulario está a medio camino** | Vive en el entorno (`VOC_ITEM`…), que es por instalación. Con varios clientes tiene que ser por cliente |
+| F-e | **El idioma está cableado** | El prompt fuerza español y la guarda de idioma detecta CJK. Un cliente que atienda en inglés no funciona sin tocar código |
+| F-f | **Sin idempotencia en el chat** | Las citas la tienen; el chat no. Un reintento del widget por un corte de red duplica el mensaje del usuario y la llamada al modelo — y la paga |
+| F-g | **La sesión del widget es eterna** | El `sessionId` vive en `localStorage` sin caducidad: quien chateó hace seis meses reanuda aquella conversación. Raro para el usuario y discutible en privacidad |
+
+---
+
+## 4 · Calidad y operación
+
+| # | Qué | Detalle |
+|---|---|---|
+| C-a | **Sin CI** | Las 131 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
+| C-b | **El widget no se prueba en navegador** | Playwright solo cubre el panel. Del widget no se prueban Shadow DOM, accesibilidad, `localStorage` ni los botones de acción |
+| C-c | **El perfil `cloud` nunca se probó con una clave real** | Se verificó el mecanismo, no una llamada real a un proveedor |
+| C-d | **La curva de herramientas nunca se midió** | «6 sí, 8 no» sigue siendo una observación única y confundida, no un número |
+| C-e | **Reranking del RAG** | El umbral no distingue una pregunta del dominio que no está cubierta («¿venden bicicletas eléctricas?» puntúa 0.66) |
+| C-f | **Intención mixta** | «Agendar cita **para ver el Tiguan**» a veces hace que el modelo narre en vez de llamar |
+| C-g | **Nadie mira el gasto** | LiteLLM lo registra; no hay alerta antes de agotar un presupuesto, solo después |
+| C-h | **Sin política de actualización de imágenes** | Nada dice cuándo ni cómo se sube de versión Postgres, nginx o LiteLLM |
+
+---
+
+## 5 · El orden que recomiendo
+
+1. **Git.** Cinco minutos, y desbloquea CI y cualquier posibilidad de revertir.
+2. **Aislar las pruebas** de los datos reales. Barato, y ahora mismo está ensuciando.
+3. **Mitigar S15**: delimitar el contenido de las herramientas como datos y avisar en
+   la ingesta. No es completo, pero baja mucho el riesgo por poco trabajo.
+4. **Claves virtuales por servicio** y presupuesto. Es infraestructura que ya está.
+5. **`/healthz` de verdad**, que compruebe la cadena.
+6. **CI** con las 131 pruebas.
+7. Y entonces **Fase 20**, que es la que desbloquea el resto del camino multi-cliente.
+
+Retención (S-c) y cifrado de respaldos (S-d) suben al principio en cuanto entre el
+primer cliente sanitario.

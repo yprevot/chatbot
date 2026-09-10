@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% set pagina = 'conversaciones' %}
+{% block titulo %}{{ conv.token }}{% endblock %}
+{% block cuerpo %}
+<h1>Conversación {{ conv.token }}</h1>
+<p class="sub">
+  <a href="/conversaciones">← Todas las conversaciones</a>
+</p>
+
+<div class="tarjetas">
+  <div class="t"><div class="n" style="font-size:15px">{{ conv.primera_at.strftime('%d/%m/%Y') }}</div>
+       <div class="l">Empezó · {{ conv.primera_at.strftime('%H:%M') }}</div></div>
+  <div class="t"><div class="n" style="font-size:15px">{{ conv.ultima_at.strftime('%d/%m/%Y') }}</div>
+       <div class="l">Último · {{ conv.ultima_at.strftime('%H:%M') }}</div></div>
+  <div class="t"><div class="n">{{ conv.mensajes }}</div><div class="l">Mensajes</div></div>
+  <div class="t"><div class="n" style="font-size:14px">{{ conv.email or '—' }}</div>
+       <div class="l">Correo</div></div>
+</div>
+
+<div class="caja" style="padding:15px">
+  <table style="border:0">
+    <tbody>
+      <tr><th style="background:none;border:0;width:120px">Sitio</th>
+          <td style="border:0">{% if conv.url %}<a href="{{ conv.url }}" rel="noreferrer noopener" target="_blank" class="mono">{{ conv.url }}</a>{% else %}{{ conv.origen or '—' }}{% endif %}</td></tr>
+      {% if conv.referrer %}
+      <tr><th style="background:none;border:0">Llegó desde</th>
+          <td style="border:0" class="mono">{{ conv.referrer }}</td></tr>
+      {% endif %}
+      <tr><th style="background:none;border:0">IP</th>
+          <td style="border:0" class="mono">{{ conv.ip or '—' }}</td></tr>
+      {% if conv.nombre or conv.telefono %}
+      <tr><th style="background:none;border:0">Contacto</th>
+          <td style="border:0">{{ conv.nombre or '' }} {{ conv.telefono or '' }}</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+<h2>La conversación</h2>
+<div class="caja">
+  <div class="desliza">
+  <table>
+    <thead><tr><th>Hora</th><th>Quién</th><th>Mensaje</th><th>Modelo</th><th>ms</th></tr></thead>
+    <tbody>
+      {% for m in mensajes %}
+      <tr>
+        <td class="num">{{ m.created_at.strftime('%H:%M:%S') }}</td>
+        <td><span class="pill {{ 'activa' if m.role == 'user' else 'vendido' }}">
+            {{ 'Cliente' if m.role == 'user' else 'Asistente' }}</span></td>
+        <td style="white-space:pre-wrap;max-width:640px">{{ m.content }}</td>
+        <td class="mono">{{ m.model or '—' }}</td>
+        <td class="num">{{ m.latencia or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{% if herramientas %}
+<h2>Qué consultó el asistente</h2>
+<div class="caja">
+  <div class="desliza">
+  <table>
+    <thead><tr><th>Hora</th><th>Herramienta</th><th>Con qué</th><th>Resultado</th><th>ms</th></tr></thead>
+    <tbody>
+      {% for h in herramientas %}
+      <tr>
+        <td class="num">{{ h.created_at.strftime('%H:%M:%S') }}</td>
+        <td><code>{{ h.herramienta }}</code></td>
+        <td class="mono">{{ h.argumentos }}</td>
+        <td><span class="pill {{ 'disponible' if h.estado == 'ok' else 'cancelada' }}">{{ h.estado }}</span></td>
+        <td class="num">{{ h.latencia_ms or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+<p class="ayuda">
+  Si el asistente dijo algo raro, aquí se ve exactamente qué preguntó y qué le
+  respondieron los servicios.
+</p>
+{% endif %}
+{% endblock %}

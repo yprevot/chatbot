@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% set pagina = 'citas' %}
+{% block titulo %}Citas{% endblock %}
+{% block cuerpo %}
+<h1>Citas</h1>
+<p class="sub">Las que ha agendado el chatbot. Cancelar aquí libera el hueco al instante.</p>
+
+<div class="filtros">
+  <a href="/citas?estado=activa"><button class="{{ '' if estado=='activa' else 'suave' }}" type="button">Activas</button></a>
+  <a href="/citas?estado=cancelada"><button class="{{ '' if estado=='cancelada' else 'suave' }}" type="button">Canceladas</button></a>
+  <a href="/citas?estado=todas"><button class="{{ '' if estado=='todas' else 'suave' }}" type="button">Todas</button></a>
+</div>
+
+{% for c in citas %}
+{% if c.estado == 'activa' %}
+<form class="oculto" id="c{{ c.codigo }}" method="post" action="/citas/{{ c.codigo }}/cancelar"></form>
+{% endif %}
+{% endfor %}
+
+<div class="caja">
+  {% if citas %}
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="25">
+    <thead><tr><th>Cuándo</th><th>Cliente</th><th>Teléfono</th><th>Interés</th>
+               <th>Código</th><th>Estado</th><th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for c in citas %}
+      <tr>
+        <td class="num" data-orden="{{ c.inicio.isoformat() }}">{{ c.inicio.strftime('%d/%m %H:%M') }}</td>
+        <td>{{ c.nombre }}</td>
+        <td class="num mono">{{ c.telefono }}</td>
+        <td>{{ c.modelo or '—' }} {{ c.version or '' }}</td>
+        <td><code>{{ c.codigo }}</code></td>
+        <td data-orden="{{ c.estado }}"><span class="pill {{ c.estado }}">{{ c.estado }}</span>
+            {% if c.motivo_cancelacion %}<br><span class="ayuda">{{ c.motivo_cancelacion }}</span>{% endif %}</td>
+        <td>
+          {% if c.estado == 'activa' %}
+          <span class="enlinea">
+            <input type="text" name="motivo" class="medio" form="c{{ c.codigo }}" placeholder="Motivo (opcional)">
+            <button class="peligro" type="submit" form="c{{ c.codigo }}"
+                    onclick="return confirm('¿Cancelar la cita de {{ c.nombre }}?')">Cancelar</button>
+          </span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="vacio">No hay citas que mostrar.</div>
+  {% endif %}
+</div>
+{% endblock %}

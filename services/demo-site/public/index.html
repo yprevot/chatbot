@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nébula Consultores — sitio de prueba</title>
+<meta name="description" content="Página de prueba para el widget de chat embebible.">
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Nébula Consultores</span>
+    </a>
+    <nav aria-label="Principal">
+      <a href="#servicios">Servicios</a>
+      <a href="#precios">Precios</a>
+      <a href="#contacto">Contacto</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <p class="eyebrow">Sitio de prueba</p>
+      <h1>Esta página existe para probar el widget de chat.</h1>
+      <p class="lede">
+        Es un sitio ficticio, deliberadamente simple. Lo único que importa aquí es la burbuja
+        de la esquina inferior derecha: se carga con una sola etiqueta <code>&lt;script&gt;</code>,
+        igual que se cargaría en cualquier web real.
+      </p>
+      <div class="cta-row">
+        <button class="btn btn-primary" onclick="window.ChatWidget && window.ChatWidget.open()">
+          Abrir el chat
+        </button>
+        <a class="btn btn-ghost" href="#como">¿Cómo se integra?</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="servicios" class="wrap section">
+    <h2>Servicios</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Diagnóstico</h3>
+        <p>Revisamos procesos, detectamos cuellos de botella y priorizamos por impacto. Entregable en dos semanas.</p>
+      </article>
+      <article class="card">
+        <h3>Automatización</h3>
+        <p>Conectamos las herramientas que ya usas para que dejen de pedirte trabajo manual repetido.</p>
+      </article>
+      <article class="card">
+        <h3>Acompañamiento</h3>
+        <p>Formación al equipo y soporte durante los primeros meses, hasta que la operación va sola.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="como" class="wrap section">
+    <h2>Cómo se integra el widget</h2>
+    <p>Una sola línea, al final del <code>&lt;body&gt;</code> de cualquier página:</p>
+    <pre><code>&lt;script
+  src="http://localhost:8011/widget/chat-widget.js"
+  data-api="http://localhost:8011/api"
+  data-title="Asistente"
+  data-color="#2563eb"
+  data-action-color="#0f9d58"
+  defer&gt;&lt;/script&gt;</code></pre>
+    <p class="note">
+      Para que funcione desde otro dominio, añade ese origen a <code>ALLOWED_ORIGINS</code>
+      en el <code>.env</code> y recrea el servicio <code>nginx</code>.
+    </p>
+  </section>
+
+  <section id="precios" class="wrap section">
+    <h2>Precios</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Básico</h3>
+        <p class="price">$0<span>/mes</span></p>
+        <p>Contenido de relleno para que la página tenga algo de volumen y se pueda probar el scroll.</p>
+      </article>
+      <article class="card card-featured">
+        <h3>Pro</h3>
+        <p class="price">$49<span>/mes</span></p>
+        <p>Más contenido de relleno. Nada de esto es real; es una maqueta para el widget.</p>
+      </article>
+      <article class="card">
+        <h3>Empresa</h3>
+        <p class="price">A medida</p>
+        <p>Tercera tarjeta, por simetría. El objetivo sigue siendo probar el chat.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="contacto" class="wrap section">
+    <h2>Contacto</h2>
+    <p>
+      Este bloque existe para dar a la página una altura realista y comprobar que el widget
+      se mantiene fijo mientras el contenido se desplaza. Prueba a abrir el chat y hacer scroll.
+    </p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>Nébula Consultores · empresa ficticia · página de prueba del chatbot local</p>
+  </div>
+</footer>
+
+<!-- ── El widget: una sola etiqueta, igual que en una web real ─────────────── -->
+<script
+  src="/widget/chat-widget.js"
+  data-api="/api"
+  data-title="Asistente de Nébula"
+  data-subtitle="Normalmente responde al instante"
+  data-color="#2563eb"
+  data-action-color="#0f9d58"
+  data-position="bottom-right"
+  data-greeting="Hola 👋 Soy el asistente de prueba. Pregúntame lo que quieras."
+  data-stream="false"
+  defer></script>
+
+</body>
+</html>

@@ -1,0 +1,38 @@
+# Overlay opcional: Ollama dentro de Docker.
+# En Apple Silicon esto corre SOLO EN CPU (los contenedores no ven la GPU del Mac).
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml \
+#     --profile ollama-container up -d
+# y en .env:  OLLAMA_MODE=container  y  OLLAMA_BASE_URL=http://ollama:11434
+
+volumes:
+  ollama_models:
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-ollama
+    profiles: ["ollama-container"]
+    restart: unless-stopped
+    networks: [chatnet]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      OLLAMA_KEEP_ALIVE: "10m"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      TZ: ${TZ}
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 12g

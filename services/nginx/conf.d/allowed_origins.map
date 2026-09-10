@@ -1,0 +1,5 @@
+# GENERADO por scripts/gen-origins.sh — no editar a mano.
+# Fuente: ALLOWED_ORIGINS en .env
+# Mapea cada Origin permitido a si mismo; lo no listado queda en cadena vacia.
+"http://localhost:8011" "http://localhost:8011";
+"http://127.0.0.1:8011" "http://127.0.0.1:8011";

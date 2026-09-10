@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% set pagina = 'conversaciones' %}
+{% block titulo %}Conversaciones{% endblock %}
+{% block cuerpo %}
+<h1>Conversaciones</h1>
+<p class="sub">
+  Todo lo que ha hablado el chatbot. Cada una tiene un <strong>token</strong> corto para
+  poder referirse a ella sin dictar un identificador largo.
+</p>
+
+<form class="filtros" method="get" action="/conversaciones">
+  <input type="search" name="q" class="medio" value="{{ q or '' }}"
+         placeholder="token, correo, página o texto…" style="min-width:280px">
+  <button type="submit">Buscar</button>
+  {% if q %}<a href="/conversaciones"><button class="suave" type="button">Limpiar</button></a>{% endif %}
+</form>
+
+<div class="caja">
+  {% if filas %}
+  <div class="desliza">
+  <table data-tabla data-tabla-pagina="25">
+    <thead><tr><th>Token</th><th>Fecha y hora</th><th>Correo</th><th>Sitio</th>
+               <th>Mensajes</th><th>Último mensaje</th><th data-no-orden></th></tr></thead>
+    <tbody>
+      {% for f in filas %}
+      <tr>
+        <td><code>{{ f.token }}</code></td>
+        <td class="num" data-orden="{{ f.ultima_at.isoformat() }}">
+          {{ f.ultima_at.strftime('%d/%m/%Y %H:%M') }}
+          {% if f.primera_at.date() != f.ultima_at.date() %}
+          <br><span class="ayuda">empezó el {{ f.primera_at.strftime('%d/%m') }}</span>
+          {% endif %}
+        </td>
+        <td>{% if f.email %}<a href="mailto:{{ f.email }}">{{ f.email }}</a>
+            {% else %}<span class="ayuda">—</span>{% endif %}</td>
+        <td>
+          {% if f.url %}<span class="mono" title="{{ f.url }}">{{ f.url|truncate(46) }}</span>
+          {% elif f.origen %}<span class="mono">{{ f.origen }}</span>
+          {% else %}<span class="ayuda">—</span>{% endif %}
+          {% if f.referrer %}<br><span class="ayuda">vino de {{ f.referrer|truncate(34) }}</span>{% endif %}
+        </td>
+        <td class="num">{{ f.mensajes }}</td>
+        <td>{% if f.ultimo_mensaje %}{{ f.ultimo_mensaje|truncate(70) }}{% else %}—{% endif %}</td>
+        <td><a href="/conversaciones/{{ f.token }}"><button class="suave" type="button">Ver</button></a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="vacio">{% if q %}Nada coincide con «{{ q }}».{% else %}Todavía no hay conversaciones.{% endif %}</div>
+  {% endif %}
+</div>
+
+<p class="ayuda">
+  El correo se guarda si el visitante lo escribe en el chat, o si la web que embebe el
+  widget lo declara con <code>data-email</code>. Puede estar vacío: nadie está obligado
+  a darlo.
+</p>
+{% endblock %}
