@@ -48,4 +48,11 @@ crear "${CITAS_DB_NAME}" "${CITAS_DB_USER}" "${CITAS_DB_PASSWORD}" "btree_gist"
 # vector: busqueda semantica de politicas
 crear "${POL_DB_NAME}"  "${POL_DB_USER}"  "${POL_DB_PASSWORD}"  "vector"
 
+# Agenda de PRUEBAS: misma forma que la real, datos aparte. El banco de pruebas
+# agenda citas de verdad; sin una base propia acaban mezcladas con las del
+# personal. Rol distinto para que la separacion no dependa de la buena voluntad
+# del codigo de prueba, sino de que no tiene la credencial.
+crear "${CITAS_TEST_DB_NAME:-citas_test}" "${CITAS_TEST_DB_USER:-citas_test}" \
+      "${CITAS_TEST_DB_PASSWORD:-cambiar-esto}" "btree_gist"
+
 echo "[agencia-db] listo"

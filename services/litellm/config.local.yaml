@@ -33,6 +33,14 @@ model_list:
       model: ollama_chat/qwen2.5:3b-instruct
       api_base: os.environ/OLLAMA_BASE_URL
 
+  # Alternativa local de razonamiento (2B). Se pide por su nombre; NO es el
+  # modelo por defecto ni entra en los fallbacks, para que el comportamiento del
+  # chat no cambie sin que alguien lo decida. Medido en docs/PLAN.md 4.4.
+  - model_name: local-minicpm
+    litellm_params:
+      model: ollama_chat/hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M
+      api_base: os.environ/OLLAMA_BASE_URL
+
   # ── Comodines de nube: permiten pedir CUALQUIER id del proveedor ───────────
   #    Ej.: {"model": "anthropic/claude-sonnet-4-5"} pasa tal cual.
   - model_name: "anthropic/*"

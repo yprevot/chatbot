@@ -72,9 +72,15 @@ def etiqueta(dt: datetime) -> str:
     return f"{DIAS[int(dt.strftime('%w'))]} {dt.day} {MESES[dt.month]}, {dt:%H:%M}"
 
 
+# Solo el NOMBRE de la base, sin credenciales: lo consume la prueba que verifica
+# que el banco de pruebas no esta apuntando a la agenda real. Un aislamiento que
+# nadie comprueba se deshace en el primer refactor sin que salte nada.
+BASE = DATABASE_URL.rsplit("/", 1)[-1].split("?")[0]
+
+
 @app.get("/healthz")
 async def healthz():
-    return {"status": "ok"}
+    return {"status": "ok", "base": BASE}
 
 
 async def _huecos(desde: date, dias: int) -> list[dict]:

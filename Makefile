@@ -9,6 +9,7 @@ COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker
 .PHONY: help preflight up up-ollama down down-hard restart logs ps pull-models \
         switch-local switch-cloud smoke bootstrap backup restore \
         migrate chats chat errors trace logs-ui test test-fast test-security \
+        test-db \
         agencia-up agencia-down agencia-seed ingest-politicas panel \
         widget-build config clean
 
@@ -95,7 +96,13 @@ logs-ui: ## Abre Dozzle (visor de logs) en el navegador
 	@echo "http://localhost:$$(sed -n 's/^DOZZLE_PORT=//p' .env | head -1 | tr -d ' ')/" && \
 	 open "http://localhost:$$(sed -n 's/^DOZZLE_PORT=//p' .env | head -1 | tr -d ' ')/" 2>/dev/null || true
 
-test: ## Bateria completa de pruebas en contenedor (ARGS="-m security" para filtrar)
+test-db: ## Prepara la agenda de PRUEBAS (base y rol aparte de la real)
+	@bash scripts/agencia-test-db.sh
+
+# test-db va antes a proposito y es idempotente: initdb solo corre con el volumen
+# vacio, asi que un stack ya levantado se quedaria sin la base de pruebas y las
+# citas de prueba volverian a la agenda real. Ver PENDIENTE.md 1.3.
+test: test-db ## Bateria completa de pruebas en contenedor (ARGS="-m security" para filtrar)
 	@COMPOSE_PROFILES=$$(sed -n 's/^COMPOSE_PROFILES=//p' .env | head -1),test \
 	 docker compose --env-file .env run --rm --build tester $(ARGS)
 

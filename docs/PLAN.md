@@ -352,6 +352,58 @@ Las API keys de proveedores existen **solo** dentro del contenedor `litellm`, in
 `.env` y referenciadas en YAML como `os.environ/NOMBRE`. Nunca en n8n, nunca en nginx, **jamás** en
 el navegador. `.env` está en `.gitignore`; se versiona solo `.env.example`.
 
+### 4.4 Alternativa local: MiniCPM5-2B (evaluada el 2026-09-10)
+
+Disponible como alias **`local-minicpm`** en ambos perfiles. **No** es el modelo por
+defecto ni entra en los *fallbacks*: se pide por su nombre, igual que `local-qwen`.
+
+```bash
+make pull-models                       # lo descarga junto al resto (1,6 GB)
+curl … -d '{"model":"local-minicpm", …}'
+```
+
+`openbmb/MiniCPM5-2B`, Apache-2.0, GGUF oficial `Q4_K_M`. No está en la biblioteca de
+Ollama; se descarga de Hugging Face (`hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M`). La
+arquitectura declarada es **Llama estándar**, así que Ollama lo ejecuta sin soporte
+nuevo — es la razón por la que integrarlo costó una entrada de YAML y no un parche.
+
+**Lo que se midió en esta máquina** (M4 Max, Ollama 0.34.0, `temperature` 0.3):
+
+| | MiniCPM5-2B | qwen2.5:3b | qwen2.5:7b |
+|---|---|---|---|
+| Tamaño en disco | 1,6 GB | 1,9 GB | 4,7 GB |
+| Velocidad bruta | 187 tok/s | 150 tok/s | 91 tok/s |
+| Tokens para una respuesta de una línea | **280** | 20 | 39 |
+| Argumentos de herramienta correctos (3 intentos) | 3/3 | 3/3 | 3/3 |
+| Saludo sin llamar a la herramienta | sí | — | sí |
+
+**Es un modelo de razonamiento.** Emite un bloque de pensamiento antes de responder
+—`thinking` en Ollama, `reasoning_content` al salir de LiteLLM— y ahí se va la
+diferencia entre 280 tokens y 20. La velocidad bruta engaña: es el más rápido por
+token y aun así no es el más rápido por respuesta. En el bucle de herramientas, que
+llega a `TOOLS_MAX_ITER=3` vueltas, ese coste se multiplica por vuelta.
+
+Tres cosas comprobadas que conviene no olvidar:
+
+1. **El orquestador ya lo tolera.** Lee solo `content` (app.py §551-554), así que el
+   razonamiento no se le enseña al usuario. Sí se reenvía dentro del historial
+   (`payload["messages"].append(mensaje)`), lo cual hoy es inofensivo pero es gasto
+   de contexto que nadie pidió.
+2. **Devolvió contenido vacío** ante una entrada ambigua ("Tigan, ¿lo tienen?")
+   donde qwen pidió aclaración. El orquestador lo cubre con un 502 (app.py §641),
+   así que el usuario ve un error, no un mensaje en blanco — pero es un error.
+3. **Traduce los argumentos si el parámetro no lleva `description`.** Sin ella pidió
+   `color: "blue"` para "en azul", lo que contra un catálogo en español no encuentra
+   nada. Las herramientas reales llevan `enum` y descripción, y ahí acertó 3/3: es un
+   argumento a favor de no aflojar nunca esos esquemas, no un defecto del modelo.
+
+**Recomendación.** Vale como alternativa y como red: pesa un tercio que el 7B y
+razona mejor de lo que su tamaño sugiere. **No** conviene ascenderlo a `chat-default`
+sin medir antes la latencia extremo a extremo del bucle de herramientas —que es lo
+que nota el usuario— y sin cerrar C-d, la curva de herramientas que sigue sin medirse.
+Donde encaja hoy es en `chat-fast`, si alguna vez se quiere una tarea local que
+agradezca criterio por encima de velocidad.
+
 ---
 
 ## 5. Contratos

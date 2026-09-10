@@ -335,6 +335,44 @@ services:
         limits:
           memory: 384m
 
+  # Citas para el BANCO DE PRUEBAS. Misma imagen, base distinta.
+  #
+  # Las pruebas de la agenda tienen que agendar de verdad —el anti doble-booking
+  # vive en una restriccion de la base, no en el codigo, y no se puede comprobar
+  # con un doble—. Durante meses eso significo dejar citas ficticias en la agenda
+  # real. Limpiar al terminar no basta: una prueba que revienta a mitad no limpia,
+  # y cancelar deja la fila ahi igualmente.
+  #
+  # Con esta instancia el aislamiento es estructural: credencial de otra base, asi
+  # que aunque una prueba quiera escribir en la agenda real, no puede.
+  # Solo existe bajo el perfil "test", que se levanta a demanda y se va.
+  appointments-test:
+    build:
+      context: ./services/appointments
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-appointments:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-appointments-test
+    profiles: ["test"]
+    restart: "no"
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DATABASE_URL: postgresql://${CITAS_TEST_DB_USER}:${CITAS_TEST_DB_PASSWORD}@agencia-db:5432/${CITAS_TEST_DB_NAME}
+      TZ: ${TZ}
+    depends_on:
+      agencia-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
   # Politicas / RAG (Fase 16). Unico dominio donde la busqueda semantica aplica.
   policies:
     build:
@@ -446,7 +484,9 @@ services:
       REDIS_PORT: ${REDIS_PORT}
       ALLOWED_ORIGIN: ${PUBLIC_BASE_URL}
       CATALOGO_URL: ${CATALOGO_URL}
-      APPOINTMENTS_URL: ${APPOINTMENTS_URL}
+      # NO es ${APPOINTMENTS_URL}: las pruebas de la agenda agendan de verdad y
+      # tienen que hacerlo contra su propia base. Ver appointments-test.
+      APPOINTMENTS_URL: http://appointments-test:8091
       POLICIES_URL: ${POLICIES_URL}
       ADMIN_URL: http://admin:9010
       ADMIN_USER: ${ADMIN_USER}
@@ -458,6 +498,8 @@ services:
       litellm:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      appointments-test:
         condition: service_healthy
     deploy:
       resources:

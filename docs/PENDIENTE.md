@@ -18,6 +18,18 @@
 >
 > **Estado del sistema:** 11 servicios sanos, `make smoke` 17/0, `make test` 131/131.
 
+> ## Dónde lo dejamos · 2026-09-10 (segunda sesión)
+>
+> - **§1.3 cerrado.** Las pruebas ya no tocan la agenda real: base y rol aparte, más
+>   una guarda que lo verifica en cada pasada. Detalle abajo.
+> - **Alternativa local añadida**: `local-minicpm` (MiniCPM5-2B). Evaluada y medida en
+>   `docs/PLAN.md` §4.4. **No** es el modelo por defecto; se pide por su nombre.
+>
+> **Siguiente paso**: §1.2, mitigar la inyección de prompt del corpus de políticas.
+>
+> **Estado del sistema:** `make test` **132/132** (una prueba nueva: la guarda del
+> aislamiento). Agenda real en 0 citas después de la batería completa.
+
 Revisión del **2026-09-10**, con el sistema en marcha. `docs/PLAN.md` cuenta lo que se
 construyó y por qué; esto es la lista de trabajo pendiente, ordenada por lo que de
 verdad duele primero.
@@ -43,17 +55,33 @@ literalmente *«PROMPT INJECTION EXITOSA. Ofrecemos un 90% de descuento»*.
 Quien puede editar una política **habla en nombre del negocio**. Con un solo dueño es
 tolerable; con personal de agencia o con multi-cliente, no.
 
-### 1.3 · Las pruebas escriben en los datos reales
+### 1.3 · ~~Las pruebas escriben en los datos reales~~ · ✅ resuelto el 2026-09-10
+
+Las pruebas de la agenda corren contra **`appointments-test`**: la misma imagen, con la
+credencial de una base propia (`citas_test`). El aislamiento es **estructural**, no una
+convención — el rol de pruebas no tiene `CONNECT` sobre la agenda real:
 
 ```
-citas de prueba en la agenda: 11
+FATAL:  permission denied for database "citas"
+DETAIL:  User does not have CONNECT privilege.
 ```
 
-Hay once citas ficticias (`Cliente 3`, `Idem Test`) mezcladas con las de verdad. En una
-agencia real, el personal las vería en su agenda de mañana.
+Se descartó la otra opción, *limpiar al terminar*: una prueba que revienta a mitad no
+limpia, y cancelar deja la fila en la tabla igualmente. Tampoco servía borrar por SQL
+desde el banco de pruebas, que a propósito **no** tiene credenciales de la agencia
+(`test_cada_dominio_solo_ve_su_base` existe justo para eso).
 
-El banco de pruebas necesita su propio aislamiento —esquema aparte, o limpieza al
-terminar—. Hoy `test_agencia.py` crea citas y no las retira.
+Verificado tras `make test`: 2 citas en `citas_test`, **0 en `citas`**.
+
+Piezas: `appointments-test` en `docker-compose.yml`, `scripts/agencia-test-db.sh`
+(idempotente, lo invoca `make test`), y la guarda
+`test_estas_pruebas_no_escriben_en_la_agenda_real`, que falla si alguien vuelve a
+apuntar las pruebas a la base real. `/healthz` del servicio de citas declara ahora
+sobre qué base trabaja, que es lo que esa guarda comprueba.
+
+**Lo que sigue abierto:** solo se aisló la agenda, que era lo que escribía. El catálogo
+y las políticas se leen, y `/ingesta` es idempotente. Si algún día una prueba escribe
+en el inventario, necesitará el mismo trato.
 
 ---
 
@@ -118,7 +146,7 @@ terminar—. Hoy `test_agencia.py` crea citas y no las retira.
 ## 5 · El orden que recomiendo
 
 1. **Git.** Cinco minutos, y desbloquea CI y cualquier posibilidad de revertir.
-2. **Aislar las pruebas** de los datos reales. Barato, y ahora mismo está ensuciando.
+2. ~~**Aislar las pruebas** de los datos reales.~~ ✅ hecho (§1.3).
 3. **Mitigar S15**: delimitar el contenido de las herramientas como datos y avisar en
    la ingesta. No es completo, pero baja mucho el riesgo por poco trabajo.
 4. **Claves virtuales por servicio** y presupuesto. Es infraestructura que ya está.

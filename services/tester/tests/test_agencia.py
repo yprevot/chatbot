@@ -5,6 +5,10 @@ Estas pruebas van contra los SERVICIOS DE DOMINIO directamente, no a traves del
 modelo. Es deliberado: un 7B es no determinista y meterlo en medio convierte cada
 prueba en un dado. Aqui se comprueba que la infraestructura es correcta; lo que el
 modelo hace con ella se mide aparte (ver docs/PLAN.md, cierre del bloque).
+
+Las de citas escriben de verdad, y lo hacen contra `appointments-test`, que tiene
+su propia base: la agenda real no se toca. Lo vigila
+`test_estas_pruebas_no_escriben_en_la_agenda_real`.
 """
 import json
 import os
@@ -191,6 +195,33 @@ def test_la_ficha_trae_equipamiento_por_version():
 
 
 # ── Fase 15 · citas ──────────────────────────────────────────────────────────
+
+@citas
+def test_estas_pruebas_no_escriben_en_la_agenda_real():
+    """
+    GUARDA DEL AISLAMIENTO (PENDIENTE.md §1.3). Si esta prueba falla, para: las
+    demás de este bloque están a punto de ensuciar la agenda del personal.
+
+    Las pruebas de citas agendan DE VERDAD, y no es pereza: el anti doble-booking
+    vive en una restricción de exclusión de Postgres, no en el código, y contra un
+    doble no se comprueba nada. Durante meses eso dejó "Cliente 3" e "Idem Test"
+    entre las citas reales de la mañana siguiente.
+
+    Limpiar al terminar no arreglaba esto —una prueba que revienta a mitad no
+    limpia, y cancelar deja la fila igual—, así que el aislamiento es estructural:
+    `appointments-test` corre con la credencial de otra base y no puede escribir
+    en la real aunque quiera. Lo que se comprueba aquí es que las pruebas siguen
+    apuntando ahí, porque un aislamiento que nadie verifica se deshace solo.
+    """
+    salud = _get(f"{CITAS}/healthz")
+    base = salud.get("base", "")
+    assert base, ("el servicio de citas no declara su base: es una imagen anterior "
+                  "al aislamiento. Reconstruye con `make test`, que hace --build.")
+    assert base.endswith("_test"), (
+        f"las pruebas están apuntando a la base '{base}', que NO es de pruebas. "
+        f"Revisa APPOINTMENTS_URL del servicio 'tester' en docker-compose.yml: "
+        f"debe ser appointments-test, no appointments.")
+
 
 @citas
 def test_la_respuesta_al_modelo_no_lleva_la_lista_de_horarios():

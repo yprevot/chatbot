@@ -7,6 +7,10 @@ MODE="$(env_get OLLAMA_MODE || echo host)"
 MODELS="$(env_get OLLAMA_CHAT_MODEL) $(env_get OLLAMA_FAST_MODEL)"
 EMBED="$(env_get OLLAMA_EMBED_MODEL)"
 [ -n "$EMBED" ] && MODELS="$MODELS $EMBED"
+# Alternativa local (alias 'local-minicpm'), si esta declarada. Es opcional a
+# proposito: el chat no la usa por defecto y son 1,6 GB mas de descarga.
+ALT="$(env_get OLLAMA_ALT_MODEL || true)"
+[ -n "${ALT:-}" ] && MODELS="$MODELS $ALT"
 
 pull() {
   if [ "$MODE" = "container" ]; then dc exec -T ollama ollama pull "$1"

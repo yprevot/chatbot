@@ -1,8 +1,11 @@
 # Banco de pruebas
 
-92 pruebas en un contenedor que **solo se levanta cuando se pide**. Corren contra el
+132 pruebas en un contenedor que **solo se levanta cuando se pide**. Corren contra el
 stack real —modelo incluido—, no contra dobles: lo que se quiere saber es si el sistema
 funciona, no si los mocks concuerdan.
+
+Lo que escribe de verdad —la agenda— lo hace contra **su propia base**: ver
+«El aislamiento de la agenda» más abajo.
 
 ```bash
 make test              # todo (~40 s)
@@ -41,7 +44,7 @@ No se solapan, se complementan:
 | Dónde | En el host | En un contenedor de la red interna |
 | Para qué | ¿Está el stack en pie? | ¿Se comporta bien, incluidos los bordes? |
 | Cuándo | Tras `bootstrap`, tras cada cambio de perfil | Antes de dar un cambio por bueno |
-| Alcance | 17 comprobaciones del camino feliz | 92 pruebas, con casos límite, dominio y seguridad |
+| Alcance | 17 comprobaciones del camino feliz | 132 pruebas, con casos límite, dominio y seguridad |
 
 `smoke-test.sh` sigue siendo el que usa `bootstrap.sh`, porque no necesita construir
 nada y responde en 40 segundos desde cero.
@@ -57,6 +60,43 @@ rate-limit usa un cliente **sin** reintentos, porque ahí el 429 es el resultado
 **Una sesión nueva por prueba.** El `session_id` sale de un UUID por test. Sin eso las
 pruebas se contaminan entre sí a través de la memoria conversacional y empiezan a fallar
 según el orden en que corran.
+
+## El aislamiento de la agenda
+
+Las pruebas de citas **agendan de verdad**, y no por pereza: el anti doble-booking vive
+en una restricción de exclusión de Postgres, no en el código, y contra un doble no se
+comprueba absolutamente nada.
+
+Durante meses eso significó dejar citas ficticias —`Cliente 3`, `Idem Test`— en la
+agenda que el personal abre cada mañana. Se corrigió el 2026-09-10 dándoles su propia
+base:
+
+```
+tester ──HTTP──> appointments-test ──> citas_test   (rol citas_test)
+                 appointments      ──> citas        (rol citas)      ← intacta
+```
+
+**Por qué una base y no limpiar al terminar.** Una prueba que revienta a mitad no limpia,
+y cancelar deja la fila en la tabla igualmente. Borrar por SQL tampoco valía: el banco de
+pruebas **no** tiene credenciales de la agencia, y eso es deliberado —
+`test_cada_dominio_solo_ve_su_base` existe precisamente para comprobarlo—.
+
+Así el aislamiento no depende de que nadie se olvide: el rol `citas_test` no tiene
+`CONNECT` sobre `citas`. Aunque una prueba quisiera escribir en la agenda real, Postgres
+se lo impide.
+
+`scripts/agencia-test-db.sh` crea esa base y es idempotente; `make test` lo ejecuta
+siempre, porque `initdb` solo corre con el volumen vacío y un stack ya levantado se
+quedaría sin ella sin enterarse.
+
+El contenedor `appointments-test` **queda levantado** después de la batería: Compose
+arranca las dependencias de `run --rm` pero no las para. Es inofensivo —perfil `test`,
+384 MB de tope, y `make up` no lo toca— y ahorra el arranque en la siguiente pasada. Para
+quitarlo: `docker compose --env-file .env stop appointments-test`.
+
+Lo vigila `test_estas_pruebas_no_escriben_en_la_agenda_real`, que pregunta a
+`/healthz` sobre qué base trabaja el servicio y falla si no es una de pruebas. **Si esa
+prueba falla, para**: las demás del bloque están a punto de ensuciar la agenda real.
 
 ---
 
@@ -153,14 +193,16 @@ comprueba dos cosas: que el valor se guardó tal cual y que la tabla sigue viva.
 ## Resultados
 
 ```
-45 passed in 40.04s
-
-$ make test          # ORCHESTRATOR=service
-45 passed in 42.62s
+$ make test
+132 passed in 50.50s
 ```
 
-**La misma batería pasa con los dos orquestadores.** Es la mejor prueba de que la
-abstracción de la Fase 11 es real y no un apaño: ninguna prueba sabe cuál está detrás.
+Tras esa pasada, la agenda real sigue en **0 citas** y las 2 que crean las pruebas están
+en `citas_test`, que es exactamente lo que se quería.
+
+Mientras convivieron los dos orquestadores (Fase 11), **la misma batería pasaba con
+ambos**, que fue la mejor prueba de que la abstracción era real y no un apaño: ninguna
+prueba sabía cuál estaba detrás. Desde la Fase 17 solo queda el servicio propio.
 
 ## Qué NO cubre
 
