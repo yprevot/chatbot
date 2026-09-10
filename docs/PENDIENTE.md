@@ -134,7 +134,7 @@ en el inventario, necesitará el mismo trato.
 | S-g | **Rate limit solo por IP** | Ni por conversación ni por cliente. Un visitante puede consumir cuota indefinidamente sin superar el límite |
 | S-h | **La auditoría solo registra escrituras** | Quién *consultó* una conversación o una cita no queda anotado. Para sanitarios hace falta |
 | S-i | **Sin TLS y cookie sin `Secure` por defecto** | Da igual en loopback; deja de darlo el día que se mueva |
-| S-j | **`admin_log` guarda el tamaño del cambio, no el contenido** | Ante una política manipulada no se puede reconstruir qué se publicó |
+| S-j | **`admin_log` guarda el tamaño del cambio, no el contenido** | Ante una política manipulada no se puede reconstruir qué se publicó. Desde S15 sí se anota la *lista de patrones* detectados junto al cambio, pero no el texto |
 
 ---
 
@@ -168,7 +168,7 @@ en el inventario, necesitará el mismo trato.
 
 | # | Qué | Detalle |
 |---|---|---|
-| C-a | **Sin CI** | Las 131 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
+| C-a | **Sin CI** | Las 144 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
 | C-b | **El widget no se prueba en navegador** | Playwright solo cubre el panel. Del widget no se prueban Shadow DOM, accesibilidad, `localStorage` ni los botones de acción |
 | C-c | **El perfil `cloud` nunca se probó con una clave real** | Se verificó el mecanismo, no una llamada real a un proveedor |
 | C-d | **La curva de herramientas nunca se midió** | «6 sí, 8 no» sigue siendo una observación única y confundida, no un número |
