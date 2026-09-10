@@ -14,3 +14,9 @@ backups/
 
 # Artefactos de build del widget
 services/widget/dist/*.map
+
+# Certificados TLS locales: la clave privada nunca va al repositorio.
+# El directorio si se versiona (con .gitkeep): docker necesita que exista o
+# convierte el bind mount en un directorio y nginx no arranca.
+services/nginx/certs/*
+!services/nginx/certs/.gitkeep

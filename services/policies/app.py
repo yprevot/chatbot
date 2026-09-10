@@ -34,7 +34,13 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 LITELLM_BASE_URL = os.getenv("LITELLM_BASE_URL", "http://litellm:4000/v1")
-LITELLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
+# S-b: clave virtual propia. Este servicio solo necesita embeddings, asi que su
+# clave solo permite 'embed-default'. Ver scripts/gateway-keys.sh.
+LITELLM_KEY = os.getenv("LITELLM_KEY") or ""
+if not LITELLM_KEY:
+    LITELLM_KEY = os.environ["LITELLM_MASTER_KEY"]
+    log.warning("usando la MASTER KEY del gateway: no hay clave propia. "
+                "Ejecuta: make gateway-keys")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "embed-default")
 TOP_K = int(os.getenv("RAG_TOP_K", "5"))
 MIN_SCORE = float(os.getenv("RAG_MIN_SCORE", "0.35"))
@@ -91,7 +97,7 @@ async def embed(textos: list[str], tarea: str) -> list[list[float]]:
     """
     prefijados = [f"{tarea}: {t}" for t in textos]
     r = await http.post(f"{LITELLM_BASE_URL}/embeddings",
-                        headers={"Authorization": f"Bearer {LITELLM_MASTER_KEY}"},
+                        headers={"Authorization": f"Bearer {LITELLM_KEY}"},
                         json={"model": EMBED_MODEL, "input": prefijados})
     r.raise_for_status()
     return [d["embedding"] for d in r.json()["data"]]

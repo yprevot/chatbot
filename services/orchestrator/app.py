@@ -10,6 +10,7 @@ contrato. n8n se retiro por su licencia fair-code, que restringe revenderlo u
 ofrecerlo como servicio alojado; ademas no soportaba el bucle de herramientas.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -37,7 +38,20 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
 # ── Configuracion: las MISMAS variables que consume el workflow via $env ──────
 DATABASE_URL = os.environ["DATABASE_URL"]
 LITELLM_BASE_URL = os.getenv("LITELLM_BASE_URL", "http://litellm:4000/v1")
-LITELLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
+# S-b: clave VIRTUAL propia de este servicio, con su lista de modelos y su
+# presupuesto (scripts/gateway-keys.sh). La master key es la credencial de
+# administracion del gateway —emite claves, ve el gasto, borra configuracion— y
+# no tiene por que estar en cada contenedor.
+#
+# El repliegue a la master key existe solo para la ventana entre "el stack
+# arranca por primera vez" y "las claves estan emitidas": el gateway tiene que
+# estar en pie para poder emitirlas. Avisa fuerte, porque quedarse ahi es
+# exactamente el problema que S-b describe.
+LITELLM_KEY = os.getenv("LITELLM_KEY") or ""
+if not LITELLM_KEY:
+    LITELLM_KEY = os.environ["LITELLM_MASTER_KEY"]
+    log.warning("usando la MASTER KEY del gateway: no hay clave propia. "
+                "Ejecuta: make gateway-keys")
 CHAT_MODEL = os.getenv("CHAT_MODEL", "chat-default")
 CHAT_SYSTEM_PROMPT = os.getenv("CHAT_SYSTEM_PROMPT") or (
     "Eres un asistente virtual útil, claro y conciso. "
@@ -50,13 +64,77 @@ MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "120"))
 # sin el, un modelo que se empeñe en pedir herramientas deja la peticion colgada.
 TOOLS_MAX_ITER = int(os.getenv("TOOLS_MAX_ITER", "3"))
 
+
+# ── S-g · limite por CONVERSACION, no solo por IP ───────────────────────────
+# nginx limita por $binary_remote_addr y eso deja dos huecos:
+#
+#   · Detras de un NAT —una oficina, un movil en 4G— muchas personas comparten
+#     IP y se estorban entre ellas.
+#   · Y al reves: un visitante con IPs rotativas, o simplemente paciente, puede
+#     consumir cuota indefinidamente sin superar nunca el limite por minuto.
+#
+# La conversacion es la unidad que de verdad cuesta dinero: cada turno arrastra
+# el historial entero al modelo. Este limite se cuenta en Redis con INCR, que es
+# atomico: contar en Postgres dejaria pasar una rafaga concurrente entera antes
+# de que se escribiera la primera fila.
+#
+# El dia que haya multi-cliente (Fase 21) la clave lleva tambien el cliente; la
+# funcion ya recibe el prefijo preparado para eso.
+def _parse_limite(txt: str) -> tuple[int, int]:
+    """'30/5m' -> (30 peticiones, 300 segundos). Vacio o invalido -> desactivado."""
+    try:
+        veces, ventana = txt.strip().split("/")
+        n = int(veces)
+        unidad, cifra = ventana[-1].lower(), int(ventana[:-1] or 1)
+        segundos = cifra * {"s": 1, "m": 60, "h": 3600}[unidad]
+        return (n, segundos) if n > 0 and segundos > 0 else (0, 0)
+    except Exception:  # noqa: BLE001
+        return (0, 0)
+
+
+RATE_SESION = _parse_limite(os.getenv("CHAT_RATE_SESSION", "30/5m"))
+redis_cli: Any = None
+
+
+async def excede_limite(clave: str) -> tuple[bool, int]:
+    """
+    ¿Ha gastado esta conversacion su cuota? Devuelve (excede, segundos_restantes).
+
+    FALLA ABIERTO a proposito: si Redis no responde, se deja pasar y se avisa en
+    el log. Un limitador caido no puede convertirse en una caida del chat, y
+    queda la red de nginx por IP debajo. Es una decision consciente, no un
+    descuido — esta anotada en docs/SECURITY.md.
+    """
+    n, ventana = RATE_SESION
+    if not n or redis_cli is None:
+        return False, 0
+    try:
+        k = f"rl:{clave}"
+        usados = await redis_cli.incr(k)
+        if usados == 1:
+            await redis_cli.expire(k, ventana)
+        if usados > n:
+            return True, max(1, await redis_cli.ttl(k))
+        return False, 0
+    except Exception as exc:  # noqa: BLE001
+        log.warning("el limitador por conversación no respondió (%s): se deja pasar", exc)
+        return False, 0
+
+
 pool: AsyncConnectionPool | None = None
 http: httpx.AsyncClient | None = None
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global pool, http
+    global pool, http, redis_cli
+    if RATE_SESION[0]:
+        import redis.asyncio as aioredis
+        redis_cli = aioredis.Redis(
+            host=os.getenv("REDIS_HOST", "redis"),
+            port=int(os.getenv("REDIS_PORT", "6379")),
+            password=os.getenv("REDIS_PASSWORD") or None,
+            decode_responses=True, socket_timeout=2, socket_connect_timeout=2)
     pool = AsyncConnectionPool(DATABASE_URL, min_size=1, max_size=10, open=False,
                                check=AsyncConnectionPool.check_connection)
     await pool.open()
@@ -402,7 +480,70 @@ async def log_tool_call(request_id: str, session_id: str, iteracion: int,
 
 @app.get("/healthz")
 async def healthz():
+    """Liveness: el proceso responde. NO comprueba dependencias — ver /readyz."""
     return {"status": "ok"}
+
+
+# ── S-f · sonda que comprueba de verdad ─────────────────────────────────────
+# /healthz es LIVENESS: dice que el proceso esta en pie. Lo usa la sonda del
+# contenedor y no debe depender de nadie, o un fallo de Postgres reiniciaria el
+# orquestador sin motivo.
+#
+# /readyz es READINESS: dice que el chat PUEDE contestar. Comprueba la cadena
+# entera —base y gateway— y es lo que el edge publica como /healthz.
+#
+# La distincion no es burocracia: hasta ahora el edge devolvia 200 fijo, asi que
+# cualquier monitorizacion habria dicho "sano" con el chat muerto. Una sonda que
+# miente es peor que no tener sonda, porque nadie va a mirar.
+_READY_CACHE: dict[str, Any] = {"t": 0.0, "cuerpo": None, "codigo": 503}
+READY_TTL = float(os.getenv("READYZ_TTL", "5"))
+
+
+async def _comprueba_cadena() -> tuple[int, dict[str, Any]]:
+    """Postgres y el gateway, en paralelo. Devuelve (codigo http, detalle)."""
+    detalle: dict[str, Any] = {}
+
+    async def db() -> str:
+        if pool is None:
+            return "sin pool"
+        try:
+            async with pool.connection() as conn:
+                await conn.execute("SELECT 1")
+            return "ok"
+        except Exception as exc:  # noqa: BLE001
+            return f"error: {type(exc).__name__}"
+
+    async def gateway() -> str:
+        if http is None:
+            return "sin cliente"
+        try:
+            # /health/liveliness del gateway: barato y no invoca al modelo.
+            base = LITELLM_BASE_URL.rsplit("/v1", 1)[0]
+            r = await http.get(f"{base}/health/liveliness", timeout=5)
+            return "ok" if r.status_code == 200 else f"http {r.status_code}"
+        except Exception as exc:  # noqa: BLE001
+            return f"error: {type(exc).__name__}"
+
+    detalle["postgres"], detalle["gateway"] = await asyncio.gather(db(), gateway())
+    sano = all(v == "ok" for v in detalle.values())
+    return (200 if sano else 503), {"status": "ok" if sano else "degradado", **detalle}
+
+
+@app.get("/readyz")
+async def readyz():
+    """
+    ¿Puede el chat contestar ahora mismo?
+
+    Se cachea unos segundos: una monitorizacion agresiva no debe convertirse en
+    carga sobre la base. El TTL es corto a proposito — de nada sirve enterarse
+    de una caida cinco minutos tarde.
+    """
+    ahora = time.monotonic()
+    if _READY_CACHE["cuerpo"] is None or ahora - _READY_CACHE["t"] > READY_TTL:
+        codigo, cuerpo = await _comprueba_cadena()
+        _READY_CACHE.update(t=ahora, cuerpo=cuerpo, codigo=codigo)
+    return JSONResponse(status_code=_READY_CACHE["codigo"],
+                        content=_READY_CACHE["cuerpo"])
 
 
 @app.post("/chat")
@@ -441,6 +582,18 @@ async def chat(request: Request):
         detail = "; ".join(problems)
         await log_error("validate", 400, detail, session_id, request_id)
         return err(400, "invalid_request", detail)
+
+    # S-g · limite por conversacion. Va AQUI, antes de leer el historial y antes
+    # de llamar al modelo: el objetivo es no gastar la cuota, asi que cortar
+    # despues no serviria de nada.
+    excede, faltan = await excede_limite(f"sesion:{session_id}")
+    if excede:
+        await log_error("rate_limit", 429,
+                        f"la conversación superó su cuota ({RATE_SESION[0]} turnos)",
+                        session_id, request_id, {"reintentar_en_s": faltan})
+        return err(429, "rate_limited",
+                   f"Esta conversación ha alcanzado su límite. "
+                   f"Vuelve a intentarlo en {faltan} segundos.")
 
     raw_meta = body.get("meta")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
@@ -576,7 +729,7 @@ async def chat(request: Request):
             resp = await http.post(
                 f"{LITELLM_BASE_URL}/chat/completions",
                 json=payload,
-                headers={"Authorization": f"Bearer {LITELLM_MASTER_KEY}",
+                headers={"Authorization": f"Bearer {LITELLM_KEY}",
                          "Content-Type": "application/json"},
             )
             resp.raise_for_status()
@@ -703,7 +856,7 @@ async def chat(request: Request):
         try:
             r2 = await http.post(
                 f"{LITELLM_BASE_URL}/chat/completions", json=payload,
-                headers={"Authorization": f"Bearer {LITELLM_MASTER_KEY}",
+                headers={"Authorization": f"Bearer {LITELLM_KEY}",
                          "Content-Type": "application/json"})
             r2.raise_for_status()
             d2 = r2.json()

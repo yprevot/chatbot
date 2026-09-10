@@ -24,15 +24,39 @@ todas; si alguna se pone en rojo, alguien reabrió un agujero cerrado.
 | S2 | La allowlist de origen no impedía procesar la petición | **Alto** | ✅ Arreglado |
 | S4 | `cap_drop: [ALL]` estaba prometido pero no aplicado | Medio | ✅ Arreglado |
 | S5 | Contraseña de Postgres en claro en disco, world-readable | Medio | ✅ Arreglado |
-| S6 | Backups world-readable con todas las conversaciones | Medio | ✅ Arreglado |
+| S6 | Backups world-readable con todas las conversaciones | Medio | ✅ Arreglado · **y cifrados** el 2026-09-10 (S-d) |
 | S7 | Redis sin contraseña cacheando prompts y respuestas | Medio | ✅ Arreglado |
 | S8 | Sin CSP ni protección contra clickjacking | Bajo | ✅ Arreglado |
 | S9 | SQL interpolado en la consola de operación | Bajo | ✅ Arreglado |
 | S10 | LiteLLM corre como root dentro de su contenedor | Bajo | ⚠️ Mitigado |
 | S11 | Dozzle sin autenticación | Bajo | ⚠️ Aceptado |
 | S12 | `/api/chat` sin autenticación | Por diseño | ⚠️ Aceptado |
-| S14 | Panel: sin TLS ni segundo factor, roles gruesos | Bajo (loopback) | ⚠️ Aceptado |
+| S14 | Panel: sin TLS ni segundo factor, roles gruesos | Bajo (loopback) | 🟡 TLS preparado y cookie corregida el 2026-09-10 (S-i); sigue sin 2FA |
 | S15 | Inyección de prompt vía políticas y catálogo | **Alto** | 🟡 Mitigado el 2026-09-10 |
+
+### Los diez puntos de `PENDIENTE.md` §2, cerrados el 2026-09-10
+
+Venían de la revisión con distancia, no de esta auditoría, y tienen su detalle en
+`docs/PENDIENTE.md`. Aquí solo lo que cambia el modelo de amenaza de este
+documento:
+
+| # | Qué cambia |
+|---|---|
+| S-a | Las seis imágenes de terceros van por **digest**. Una actualización silenciosa del gateway ya no puede cambiar su comportamiento |
+| S-b | Cada servicio tiene su **clave virtual** con modelos y presupuesto acotados. La master key —que ADMINISTRA el gateway— ya no viaja a los contenedores de aplicación |
+| S-c | **Retención** con plazo por tabla. `chat_messages` deja de ser un archivo perpetuo de datos personales |
+| S-d | Respaldos **cifrados** (AES-256-CBC, PBKDF2 600k) |
+| S-e | El restore se puede **verificar** contra una base desechable |
+| S-f | `/healthz` comprueba la cadena. Una sonda que miente es peor que no tener sonda |
+| S-g | Límite **por conversación** además de por IP |
+| S-h | La auditoría registra también **quién consultó** datos personales |
+| S-i | La cookie deduce `Secure` del transporte; TLS a un interruptor |
+| S-j | `admin_log` guarda el **texto publicado** y su SHA-256, no solo su tamaño |
+
+Tres decisiones que conviene conocer porque no son cierres limpios: la frase de
+paso de los respaldos vive junto a ellos salvo que se use `BACKUP_KEY_FILE`; el
+limitador por conversación **falla abierto** si Redis cae; y el TLS está
+preparado pero desactivado. Las tres están razonadas en `PENDIENTE.md` §2.
 
 ---
 

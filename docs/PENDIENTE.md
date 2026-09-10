@@ -32,10 +32,15 @@
 >   refill del rate-limit en vez de desbordarlo: era secuencial. Ahora es concurrente,
 >   que es lo que hace una ráfaga de verdad.
 >
-> **Siguiente paso sugerido**: §C-a, CI con las 144 pruebas — es lo que impide que
+> - **Los diez puntos de seguridad (S-a … S-j) cerrados.** Detalle y límites en
+>   la sección 2. Piezas nuevas: `make gateway-keys`, `make retencion`,
+>   `make restore-verificar`, `make pin-images`, `scripts/gen-tls.sh`.
+>   `restore.sh` falló la primera vez que se ejecutó y destapó un fallo real.
+>
+> **Siguiente paso sugerido**: §C-a, CI con las 149 pruebas — es lo que impide que
 > todo esto se deshaga sin que nadie se entere.
 >
-> **Estado del sistema:** `make test` **144/144** en 51s. Agenda real en 0 citas.
+> **Estado del sistema:** `make test` **149/149**. Agenda real en 0 citas.
 
 Revisión del **2026-09-10**, con el sistema en marcha. `docs/PLAN.md` cuenta lo que se
 construyó y por qué; esto es la lista de trabajo pendiente, ordenada por lo que de
@@ -123,20 +128,54 @@ en el inventario, necesitará el mismo trato.
 
 ## 2 · Seguridad
 
-| # | Qué | Por qué importa |
+Los diez se cerraron el **2026-09-10**. Lo que sigue es qué se hizo y, donde lo
+hay, qué quedó fuera — porque varios se cierran «hasta cierto punto» y decir lo
+contrario sería el mismo problema que tenía el `/healthz` viejo.
+
+| # | Qué era | Cómo se cerró |
 |---|---|---|
-| S-a | **`litellm:main-stable` es una etiqueta móvil** | Contradice la regla 4 del propio plan («todas las imágenes con tag fijo»). Una actualización silenciosa puede cambiar el comportamiento del gateway sin que nadie lo pida. Fijar por digest |
-| S-b | **La master key la comparten 4 servicios** | LiteLLM ya emite claves virtuales con presupuesto —verificado— y no se usan. Sin ellas no hay control de gasto por servicio ni por cliente, ni forma de revocar una sin romper el resto |
-| S-c | **Sin retención**: `chat_messages` crece para siempre | Ya guarda correos extraídos del texto. En los verticales sanitarios (Fase 23) esto no es una mejora, es un requisito |
-| S-d | **Backups sin cifrar** | Un `.gz` con todas las conversaciones y los datos de contacto. Están en 0600, que protege del vecino, no del disco |
-| S-e | **`restore.sh` nunca se ha ejecutado** | Un respaldo que no has restaurado no es un respaldo. Es el único script del proyecto sin verificar |
-| S-f | **`/healthz` devuelve 200 siempre** | `return 200 "ok"` sin comprobar nada. Cualquier monitorización diría «sano» con el chat muerto: **peor que no tener sonda**, porque da confianza falsa |
-| S-g | **Rate limit solo por IP** | Ni por conversación ni por cliente. Un visitante puede consumir cuota indefinidamente sin superar el límite |
-| S-h | **La auditoría solo registra escrituras** | Quién *consultó* una conversación o una cita no queda anotado. Para sanitarios hace falta |
-| S-i | **Sin TLS y cookie sin `Secure` por defecto** | Da igual en loopback; deja de darlo el día que se mueva |
-| S-j | **`admin_log` guarda el tamaño del cambio, no el contenido** | Ante una política manipulada no se puede reconstruir qué se publicó. Desde S15 sí se anota la *lista de patrones* detectados junto al cambio, pero no el texto |
+| S-a | `litellm:main-stable` era etiqueta móvil | **Las seis** imágenes de terceros van por digest, no solo litellm: `17-alpine` y `1.27-alpine` también se reconstruyen. Actualizar es ahora deliberado: `make pin-images` informa, `--aplicar` lo escribe. Durante esta misma sesión el digest de litellm cambió — la etiqueta se movió mientras trabajábamos |
+| S-b | Cuatro servicios con la master key | Una clave virtual por servicio (`make gateway-keys`), con lista de modelos y presupuesto. Verificado: la de políticas da **403** al pedir un chat y **401** al intentar emitir claves. La master key ya solo vive en el contenedor de litellm |
+| S-c | `chat_messages` crecía para siempre | `make retencion`, con plazo por tabla en `.env` (90/30/180 días) y modo `--simular`. Verificado borrando filas antiguas de prueba |
+| S-d | Backups sin cifrar | AES-256-CBC con PBKDF2 (600k iteraciones). Verificado: `strings` sobre el `.enc` no devuelve nada del volcado |
+| S-e | `restore.sh` nunca ejecutado | `make restore-verificar` restaura en un Postgres **desechable** y lo destruye: probar el respaldo ya no exige arriesgar los datos, y por eso se puede hacer a menudo. **Falló a la primera** y descubrió un fallo real (ver abajo) |
+| S-f | `/healthz` devolvía 200 siempre | Ahora consulta `/readyz` del orquestador, que toca Postgres y el gateway. Verificado parando cada eslabón: devuelve 503 y dice cuál falla |
+| S-g | Rate limit solo por IP | Límite por conversación en Redis con `INCR` atómico, antes de llamar al modelo. Verificado: turno 31 de 30 → 429, y otra conversación sigue pasando |
+| S-h | La auditoría solo veía escrituras | `conversacion.ver`, `conversaciones.listar` y `citas.listar` dejan rastro. Solo las pantallas con datos de personas: auditar la de horarios sería ruido |
+| S-i | Sin TLS, cookie sin `Secure` | La cookie deduce `Secure` del transporte real (`X-Forwarded-Proto` incluido) y avisa si sirve fuera de loopback por HTTP. TLS queda a un interruptor: `gen-tls.sh --autofirmado`. Verificado de extremo a extremo, y **devuelto a `false`** por defecto |
+| S-j | `admin_log` guardaba el tamaño | Guarda el texto completo publicado, su SHA-256 y el anterior. Ante una política manipulada ya se puede reconstruir qué decía y desde cuándo |
+
+### Lo que enseñó S-e
+
+`restore.sh` no se había ejecutado nunca, y a la primera **falló**. No por el
+cifrado: el Postgres desechable aún estaba reiniciando. El entrypoint de la imagen
+levanta un servidor **temporal** para correr los scripts de inicio, lo para y
+arranca el definitivo — y `pg_isready` dice «listo» durante esa fase. El volcado
+entraba justo en el hueco entre los dos.
+
+Es exactamente el fallo que un respaldo sin probar te reserva para el día que lo
+necesitas. Ahora se espera a una consulta real y a que se mantenga.
+
+### Lo que NO cierran del todo
+
+- **S-d · la frase de paso vive en `.env`**, en el mismo disco que los respaldos.
+  Eso protege la copia que **viaja** —nube, USB, Time Machine— y a quien consiga
+  `backups/` sin el `.env`. No protege del robo del disco entero. Para eso está
+  `BACKUP_KEY_FILE`, apuntando a otro volumen; es una decisión de operación, no de
+  código.
+- **S-g · el limitador falla abierto.** Si Redis no responde se deja pasar y se
+  avisa en el log. Un limitador caído no puede convertirse en una caída del chat,
+  y queda la red de nginx por IP debajo. Es deliberado. El límite **por cliente**
+  llega con la Fase 21, porque hoy no existe el concepto de cliente.
+- **S-h · auditar lecturas engorda `admin_log`.** Un operador que pagine mucho
+  genera muchas filas. Se puede apagar con `AUDITAR_LECTURAS=false`, pero para un
+  vertical sanitario (Fase 23) apagarlo es justo lo contrario de lo que se pide.
+- **S-i · TLS está preparado, no puesto.** El certificado autofirmado sirve para
+  probar; en producción lo normal es que el TLS lo termine un proxy por delante, y
+  para ese caso lo que importa es `COOKIE_SEGURA=true`, que ya está cableado.
 
 ---
+
 
 ## 3 · Flexibilidad
 
@@ -168,7 +207,7 @@ en el inventario, necesitará el mismo trato.
 
 | # | Qué | Detalle |
 |---|---|---|
-| C-a | **Sin CI** | Las 144 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
+| C-a | **Sin CI** | Las 149 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
 | C-b | **El widget no se prueba en navegador** | Playwright solo cubre el panel. Del widget no se prueban Shadow DOM, accesibilidad, `localStorage` ni los botones de acción |
 | C-c | **El perfil `cloud` nunca se probó con una clave real** | Se verificó el mecanismo, no una llamada real a un proveedor |
 | C-d | **La curva de herramientas nunca se midió** | «6 sí, 8 no» sigue siendo una observación única y confundida, no un número |
@@ -185,10 +224,11 @@ en el inventario, necesitará el mismo trato.
 2. ~~**Aislar las pruebas** de los datos reales.~~ ✅ hecho (§1.3).
 3. ~~**Mitigar S15**~~ ✅ hecho (§1.2) — y con una lección: delimitar por sí solo
    **no bastó**. Lo que cerró el agujero fue no enseñarle al modelo el texto marcado.
-4. **Claves virtuales por servicio** y presupuesto. Es infraestructura que ya está.
-5. **`/healthz` de verdad**, que compruebe la cadena.
-6. **CI** con las 131 pruebas.
+4. ~~**Claves virtuales por servicio** y presupuesto.~~ ✅ hecho (S-b).
+5. ~~**`/healthz` de verdad**, que compruebe la cadena.~~ ✅ hecho (S-f).
+6. **CI** con las 149 pruebas. ← **es lo siguiente**
 7. Y entonces **Fase 20**, que es la que desbloquea el resto del camino multi-cliente.
 
-Retención (S-c) y cifrado de respaldos (S-d) suben al principio en cuanto entre el
-primer cliente sanitario.
+Retención (S-c) y cifrado de respaldos (S-d) ya están hechos, que era lo que el
+primer cliente sanitario iba a exigir. Lo que ese cliente seguirá necesitando es
+bajar `RETENCION_MENSAJES_DIAS` a semanas y dejar `AUDITAR_LECTURAS=true`.

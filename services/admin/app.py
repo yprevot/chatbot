@@ -278,6 +278,80 @@ def volver(ruta: str, msg: str = "", err: str = "") -> RedirectResponse:
     return RedirectResponse(f"{ruta}?{q}" if q else ruta, status_code=303)
 
 
+# S-h · La auditoria solo registraba ESCRITURAS. Quien abrio la conversacion de
+# un cliente, o repaso la agenda con nombres y telefonos, no dejaba rastro — y
+# para un vertical sanitario (Fase 23) el acceso a un historial es justo lo que
+# hay que poder demostrar quien miro.
+#
+# No se audita cada pinchazo: solo las pantallas que enseñan datos de personas, y
+# el propio registro (quien mira el registro tambien cuenta). Las de
+# configuracion —horarios, alias— no llevan datos personales y solo llenarian
+# la tabla de ruido.
+AUDITAR_LECTURAS = os.getenv("AUDITAR_LECTURAS", "true").strip().lower() == "true"
+
+
+# ── S-i · la cookie de sesion y el transporte ───────────────────────────────
+# Antes: secure=COOKIE_SEGURA con "false" por defecto, y la variable no estaba
+# ni en .env. O sea: la cookie de administracion viajaba sin marca Secure
+# siempre, tambien el dia que alguien publicase el panel detras de un proxy.
+# En loopback da igual; el problema es que el valor por defecto era el inseguro
+# y no habia nada que avisara al cambiar de sitio.
+#
+# Ahora se deduce del transporte real de la peticion, que es un hecho y no una
+# creencia: si llega por HTTPS, la cookie va Secure. COOKIE_SEGURA sigue
+# existiendo para forzarlo cuando el TLS lo termina un proxy por delante y a
+# nosotros nos llega HTTP.
+_AVISADO_SIN_TLS = False
+
+
+def _cookie_segura(request: Request) -> bool:
+    global _AVISADO_SIN_TLS
+    if os.getenv("COOKIE_SEGURA", "").strip().lower() == "true":
+        return True
+
+    # X-Forwarded-Proto: si hay un proxy que termina TLS, es el unico que sabe
+    # que el usuario vino por HTTPS.
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).lower()
+    if proto == "https":
+        return True
+
+    # HTTP sin TLS. En loopback es lo normal y no merece ruido; fuera de
+    # loopback es una credencial viajando en claro y hay que decirlo.
+    host = (request.url.hostname or "").lower()
+    if host not in ("localhost", "127.0.0.1", "::1") and not _AVISADO_SIN_TLS:
+        _AVISADO_SIN_TLS = True
+        log.warning("el panel se esta sirviendo por HTTP en '%s' (no loopback): "
+                    "la cookie de sesion viaja SIN Secure y sin cifrar. "
+                    "Pon TLS delante y COOKIE_SEGURA=true.", host)
+    return False
+
+
+# Tope del texto que se guarda en admin_log. Una politica real ocupa unos pocos
+# KB; esto solo actua si alguien pega algo desmedido.
+AUDIT_TEXTO_MAX = int(os.getenv("AUDIT_TEXTO_MAX", "65536"))
+
+
+def _texto_auditado(texto: str) -> dict[str, Any]:
+    """Texto completo para el registro, con su tamaño y su huella."""
+    recortado = len(texto) > AUDIT_TEXTO_MAX
+    return {
+        "bytes": len(texto),
+        # La huella es del texto ENTERO, tambien cuando se recorta: permite
+        # demostrar que dos versiones son la misma sin guardarlas dos veces.
+        "sha256": hashlib.sha256(texto.encode("utf-8")).hexdigest(),
+        "contenido": texto[:AUDIT_TEXTO_MAX],
+        "recortado": recortado or None,
+    }
+
+
+async def auditar_lectura(pool: AsyncConnectionPool, request: Request,
+                          accion: str, objeto: str = "", detalle: Any = None) -> None:
+    """Deja constancia de un acceso de solo lectura a datos personales."""
+    if not AUDITAR_LECTURAS:
+        return
+    await auditar(pool, request, accion, objeto, None, detalle)
+
+
 async def auditar(pool: AsyncConnectionPool, request: Request, accion: str,
                   objeto: str = "", antes: Any = None, despues: Any = None) -> None:
     """Quien cambio que y cuando. En una agencia esto no es opcional."""
@@ -342,6 +416,8 @@ async def ver_citas(request: Request, estado: str = "activa"):
                        motivo_cancelacion, creada_at
                 FROM citas {filtro} ORDER BY inicio DESC LIMIT 200""", args)
         filas = await cur.fetchall()
+    await auditar_lectura(citas, request, "citas.listar", estado,
+                          {"resultados": len(filas)})
     return render("citas.html", request, citas=filas, estado=estado,
                   ok=request.query_params.get("ok"), err=request.query_params.get("err"))
 
@@ -613,9 +689,15 @@ async def guardar_politica(request: Request, nombre: str, contenido: str = Form(
     except Exception as exc:  # noqa: BLE001
         log.warning("no se pudo analizar la política: %s", exc)
 
+    # S-j · guardar el TEXTO, no solo su tamaño. Con {"bytes": 4210} no se puede
+    # reconstruir que se publico: ante una politica manipulada —el escenario de
+    # S15— la pregunta es "que decia exactamente y desde cuando", y el tamaño no
+    # la contesta. Las politicas son de unos pocos KB; el tope esta por si
+    # alguien pega un documento enorme, y se anota si se recorto para que nadie
+    # lea un texto truncado creyendo que es el integro.
     await auditar(inv, request, "politica.editar", nombre,
-                  {"bytes": len(antes)},
-                  {"bytes": len(contenido), "avisos": patrones or None})
+                  _texto_auditado(antes),
+                  {**_texto_auditado(contenido), "avisos": patrones or None})
 
     # Sin reindexar, el chat seguiria contestando con la version anterior.
     try:
@@ -711,7 +793,7 @@ async def entrar(request: Request, usuario: str = Form(...), clave: str = Form(.
     resp = RedirectResponse(seguro, status_code=303)
     resp.set_cookie(COOKIE, token, httponly=True, samesite="strict",
                     max_age=SESION_HORAS * 3600, path="/",
-                    secure=os.getenv("COOKIE_SEGURA", "false").lower() == "true")
+                    secure=_cookie_segura(request))
     return resp
 
 
@@ -834,6 +916,8 @@ async def ver_conversaciones(request: Request, q: str = ""):
             FROM conversaciones_panel {where}
             ORDER BY ultima_at DESC LIMIT 300""", args)
         filas = await cur.fetchall()
+    await auditar_lectura(citas, request, "conversaciones.listar", "",
+                          {"busqueda": q or None, "resultados": len(filas)})
     return render("conversaciones.html", request, filas=filas, q=q,
                   ok=request.query_params.get("ok"), err=request.query_params.get("err"))
 
@@ -860,5 +944,11 @@ async def ver_conversacion(request: Request, token: str):
                FROM tool_calls WHERE session_id = %s
                ORDER BY created_at""", (conv["session_id"],))
         herramientas = await cur.fetchall()
+    # S-h: abrir la conversacion de una persona deja rastro. Se anota una vez
+    # servida y solo si existia, para no llenar el registro con tokens mal
+    # tecleados.
+    await auditar_lectura(citas, request, "conversacion.ver", tok,
+                          {"mensajes": len(mensajes),
+                           "email": conv.get("email") or None})
     return render("conversacion.html", request, conv=conv, mensajes=mensajes,
                   herramientas=herramientas)

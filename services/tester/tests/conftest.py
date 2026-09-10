@@ -15,7 +15,9 @@ import pytest
 
 EDGE = os.getenv("EDGE_URL", "http://nginx:80")
 LITELLM = os.getenv("LITELLM_URL", "http://litellm:4000")
-LITELLM_KEY = os.environ["LITELLM_MASTER_KEY"]
+# S-b: clave virtual propia del banco de pruebas. Si no la hay todavia se
+# repliega a la master key, igual que los servicios.
+LITELLM_KEY = os.getenv("LITELLM_KEY") or os.environ["LITELLM_MASTER_KEY"]
 DB_URL = os.environ["DATABASE_URL"]
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "http://localhost:8011")
 # Timeout generoso: con Ollama en CPU el primer turno carga el modelo en memoria.

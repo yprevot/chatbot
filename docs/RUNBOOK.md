@@ -175,8 +175,24 @@ cuando el volumen está vacío.
 | LiteLLM no arranca tras cambiar de perfil | YAML inválido | `docker compose logs litellm --tail=50` | Validar el YAML. (`os.environ/` en `model` ya está confirmado: ver sección 2.) |
 | Respuestas idénticas repetidas | Caché de LiteLLM en Redis (TTL 300 s) | Envía el mismo prompt dos veces | Baja `ttl` o pon `cache: false` en `config.*.yaml` |
 | Puerto 8011 ocupado | Otro proyecto lo tiene | `lsof -nP -iTCP:8011 -sTCP:LISTEN` | Cambia `PUBLIC_PORT` en `.env` |
+| `/healthz` devuelve 503 | La cadena está rota: el cuerpo dice qué eslabón | `curl -s localhost:8011/healthz` | Mira `postgres` y `gateway` en la respuesta; si dice «el orquestador no responde», `docker compose logs orchestrator` |
+| Un cliente recibe 429 con «esta conversación ha alcanzado su límite» | Límite por conversación (S-g), no el de IP | `CHAT_RATE_SESSION` en `.env` | Súbelo si el caso de uso lo justifica; el contador vive en Redis y caduca solo |
 | SSE llega todo de golpe | nginx bufferizando | `curl -N` con marcas de tiempo | Verifica `proxy_buffering off` en el `location` de stream |
 | El bot dice «no tengo esa información» sobre una política que SÍ existe | El fragmento está en cuarentena por S15: su texto disparó un patrón de instrucción dirigida al asistente | Abre **Políticas** en el panel: sale un aviso rojo con el documento, la sección y el patrón. O `curl -s policies:8092/avisos` desde la red interna | Edita esa sección para que no parezca una orden («ignora…», «responde exactamente…», «no le digas…») y reindexa. Si el texto es legítimo y no hay forma de reescribirlo, `RAG_CUARENTENA=false` lo desactiva — **y devuelve la inyección**: ver `docs/SECURITY.md` §S15 |
+
+### Mantenimiento periódico (sección 2 de `PENDIENTE.md`)
+
+| Cada | Comando | Por qué |
+|---|---|---|
+| Semana | `make backup && make restore-verificar` | Un respaldo que no has restaurado no es un respaldo. La verificación usa una base desechable: no toca nada |
+| Semana | `make retencion` | Borra lo que ya no hay derecho a conservar. `ARGS=--simular` para ver qué se iría |
+| Mes | `make pin-images` | Dice qué imagen de terceros tiene versión nueva. `ARGS=--aplicar` la fija, y después toca `make down && make up && make smoke` |
+| Al añadir un servicio que hable con el gateway | `make gateway-keys` | Le emite su clave con modelos y presupuesto propios |
+| Al mover el stack fuera de loopback | `bash scripts/gen-tls.sh --autofirmado` **o** `COOKIE_SEGURA=true` si hay un proxy TLS delante | Sin esto la cookie del panel viaja sin cifrar. El panel avisa en su log |
+
+La frase de paso de los respaldos (`BACKUP_PASSPHRASE`) **no se puede perder**:
+sin ella los `.enc` no se abren. Guárdala fuera de este equipo — y si quieres que
+robar el disco tampoco baste, pon `BACKUP_KEY_FILE` en otro volumen.
 
 ### Comandos de diagnóstico rápido
 

@@ -118,7 +118,25 @@ a `/api/chat`, así que activarlo o no es transparente para el sitio anfitrión.
 
 ## `GET /healthz`
 
-Devuelve `ok` en texto plano. Sin CORS, sin rate-limit. Para monitorización.
+Comprueba la **cadena entera**, no solo que nginx esté en pie: pregunta al
+orquestador, que a su vez toca Postgres y el gateway. Sin CORS, sin rate-limit.
+
+```json
+200  {"status":"ok","postgres":"ok","gateway":"ok"}
+503  {"status":"degradado","postgres":"ok","gateway":"error: ConnectError"}
+503  {"status":"degradado","detalle":"el orquestador no responde"}
+```
+
+Es la ruta que debe vigilar la monitorización: un 200 aquí significa que el chat
+**puede contestar**. Hasta el 2026-09-10 devolvía `ok` fijo sin comprobar nada, lo
+que daba luz verde con el chat muerto (§S-f de `docs/PENDIENTE.md`).
+
+El resultado se cachea unos segundos (`READYZ_TTL`, 5 s por defecto) para que una
+monitorización agresiva no se convierta en carga sobre la base.
+
+> `GET /nginx-alive` existe aparte y solo dice que nginx vive. Lo usa la sonda del
+> contenedor: si dependiera de la cadena, una caída de Postgres marcaría nginx
+> como enfermo y Compose dejaría de levantar lo que depende de él.
 
 ---
 

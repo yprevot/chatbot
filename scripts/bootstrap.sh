@@ -40,6 +40,10 @@ ok "permisos de lectura asegurados en services/ y scripts/"
 # ── 2. Artefactos derivados ─────────────────────────────────────────────────
 head_ "2. Artefactos derivados"
 bash scripts/gen-origins.sh
+# S-i: genera conf.d/tls.conf (vacio si TLS_ENABLED=false). Tiene que
+# existir ANTES de levantar nginx: un bind mount a un fichero que no
+# esta hace que Docker cree un directorio en su lugar.
+bash scripts/gen-tls.sh
 bash scripts/build-widget.sh
 
 # ── 3. Validacion de la configuracion de Compose ────────────────────────────

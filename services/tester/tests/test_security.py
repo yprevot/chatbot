@@ -269,3 +269,62 @@ def test_s15_lo_marcado_no_llega_al_modelo():
     assert d["fragmentos"], "sin fragmentos no se prueba nada"
     for f in d["fragmentos"]:
         assert not f.get("avisos"), f"se sirvió un fragmento marcado: {f['fuente']}"
+
+
+# ── S-f · la sonda comprueba la cadena, no solo que nginx este en pie ────────
+
+def test_sf_healthz_dice_que_eslabon_mira(edge):
+    """
+    Antes: `return 200 "ok"` sin comprobar nada. Cualquier monitorizacion habria
+    dicho "sano" con el chat muerto — peor que no tener sonda, porque da
+    confianza falsa y nadie va a mirar.
+
+    No se puede tirar Postgres desde aqui, asi que lo que se fija es el
+    CONTRATO: si el cuerpo vuelve a ser un "ok" pelado, alguien ha revertido la
+    comprobacion y esta prueba lo dice.
+    """
+    r = edge.get("/healthz")
+    assert r.status_code == 200
+    d = r.json()
+    assert d.get("status") == "ok"
+    for eslabon in ("postgres", "gateway"):
+        assert d.get(eslabon) == "ok", f"/healthz no informa de '{eslabon}': {d}"
+
+
+def test_sf_nginx_alive_es_independiente_de_la_cadena(edge):
+    """La sonda del contenedor no debe depender de Postgres: si dependiera, una
+    caida de la base marcaria nginx enfermo y Compose pararia lo que cuelga."""
+    r = edge.get("/nginx-alive")
+    assert r.status_code == 200 and "alive" in r.text
+
+
+# ── S-b · cada servicio con su clave, no la master key ───────────────────────
+
+def test_sb_el_banco_de_pruebas_no_usa_la_master_key():
+    """
+    Si el tester corre con la master key, es que `make gateway-keys` no se ha
+    ejecutado — y entonces los servicios tampoco tienen la suya.
+    """
+    propia = os.getenv("LITELLM_KEY", "")
+    master = os.getenv("LITELLM_MASTER_KEY", "")
+    assert propia, "no hay LITELLM_KEY: ejecuta 'make gateway-keys'"
+    assert propia != master, "el tester está usando la MASTER KEY del gateway"
+
+
+def test_sb_una_clave_de_servicio_no_puede_emitir_claves(gateway):
+    """
+    Lo que hace peligrosa a la master key no es que hable con los modelos: es que
+    ADMINISTRA el gateway. Con ella se emiten claves, se ve el gasto y se borra
+    configuracion. Una clave de servicio no debe poder hacer nada de eso.
+    """
+    r = gateway.post("/key/generate", json={"key_alias": "escalada-de-privilegio"})
+    assert r.status_code in (401, 403), \
+        f"una clave de servicio pudo emitir claves ({r.status_code})"
+
+
+def test_sb_la_clave_del_tester_no_alcanza_modelos_que_no_le_tocan(gateway):
+    """El acotamiento por modelo tiene que ser real, no decorativo."""
+    r = gateway.post("/v1/chat/completions", json={
+        "model": "modelo-que-no-existe",
+        "messages": [{"role": "user", "content": "x"}], "max_tokens": 5})
+    assert r.status_code != 200

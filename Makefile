@@ -9,7 +9,7 @@ COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker
 .PHONY: help preflight up up-ollama down down-hard restart logs ps pull-models \
         switch-local switch-cloud smoke bootstrap backup restore \
         migrate chats chat errors trace logs-ui test test-fast test-security \
-        test-db \
+        test-db gateway-keys pin-images retencion restore-verificar \
         agencia-up agencia-down agencia-seed ingest-politicas panel \
         widget-build config clean
 
@@ -95,6 +95,18 @@ trace: ## Traza de una peticion:  make trace RID=<request_id>
 logs-ui: ## Abre Dozzle (visor de logs) en el navegador
 	@echo "http://localhost:$$(sed -n 's/^DOZZLE_PORT=//p' .env | head -1 | tr -d ' ')/" && \
 	 open "http://localhost:$$(sed -n 's/^DOZZLE_PORT=//p' .env | head -1 | tr -d ' ')/" 2>/dev/null || true
+
+restore-verificar: ## Comprueba que el ultimo respaldo SE RESTAURA (base desechable)
+	@bash scripts/restore.sh --verificar
+
+retencion: ## Borra los datos que superan el plazo de .env (ARGS=--simular)
+	@bash scripts/retencion.sh $(ARGS)
+
+gateway-keys: ## Emite una clave virtual del gateway por servicio (S-b)
+	@bash scripts/gateway-keys.sh $(ARGS)
+
+pin-images: ## Informa de imagenes de terceros con version nueva (--aplicar para fijarla)
+	@bash scripts/pin-images.sh $(ARGS)
 
 test-db: ## Prepara la agenda de PRUEBAS (base y rol aparte de la real)
 	@bash scripts/agencia-test-db.sh

@@ -31,7 +31,7 @@ services:
   # Datos
   # ─────────────────────────────────────────────────────────────────────────
   postgres:
-    image: postgres:17-alpine
+    image: postgres@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73  # postgres:17-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-postgres
     restart: unless-stopped
     <<: *hardening
@@ -79,7 +79,7 @@ services:
           memory: 1g
 
   redis:
-    image: redis:7-alpine
+    image: redis@sha256:ff02b58f971e7d7d156a1267e283fcbbeee91773b6aa36c49dac28ecfe28eadf  # redis:7-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-redis
     restart: unless-stopped
     <<: *hardening
@@ -115,7 +115,7 @@ services:
   # Gateway de modelos — la unica pieza que conoce a los proveedores
   # ─────────────────────────────────────────────────────────────────────────
   litellm:
-    image: ghcr.io/berriai/litellm:main-stable
+    image: ghcr.io/berriai/litellm@sha256:c8756e7b9a61fe45df2ccb5b781d388c3b2f3a21ef9e4956630caef20f9f03aa  # ghcr.io/berriai/litellm:main-stable
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-litellm
     restart: unless-stopped
     <<: *hardening
@@ -191,11 +191,21 @@ services:
     environment:
       DATABASE_URL: postgresql://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
       LITELLM_BASE_URL: http://litellm:${LITELLM_PORT}/v1
+      # S-b: clave virtual propia, con su lista de modelos y su presupuesto
+      # (scripts/gateway-keys.sh). La master key sigue aqui solo como
+      # repliegue para poder arrancar de cero: es la que hace falta para
+      # emitir las demas, y el propio servicio avisa si acaba usandola.
+      LITELLM_KEY: ${LITELLM_KEY_ORCHESTRATOR:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       CHAT_MODEL: chat-default
       CHAT_SYSTEM_PROMPT: ${CHAT_SYSTEM_PROMPT}
       CHAT_HISTORY_TURNS: ${CHAT_HISTORY_TURNS}
       CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS}
+      # S-g: limite por conversacion, ademas del de nginx por IP.
+      CHAT_RATE_SESSION: ${CHAT_RATE_SESSION:-30/5m}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
       # Herramientas (Fase 13). Vaciar TOOLS_ENABLED devuelve el chat a modo
       # conversacion pura, sin tocar nada mas.
       TOOLS_ENABLED: ${TOOLS_ENABLED}
@@ -207,6 +217,8 @@ services:
       TZ: ${TZ}
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       litellm:
         condition: service_started
@@ -230,7 +242,7 @@ services:
   # Imagen con pgvector porque el RAG de politicas lo necesita; postgres:17-alpine
   # no lo trae.
   agencia-db:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f  # pgvector/pgvector:pg17
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-agencia-db
     profiles: ["agencia"]
     restart: unless-stopped
@@ -387,6 +399,11 @@ services:
     environment:
       DATABASE_URL: postgresql://${POL_DB_USER}:${POL_DB_PASSWORD}@agencia-db:5432/${POL_DB_NAME}
       LITELLM_BASE_URL: http://litellm:${LITELLM_PORT}/v1
+      # S-b: clave virtual propia, con su lista de modelos y su presupuesto
+      # (scripts/gateway-keys.sh). La master key sigue aqui solo como
+      # repliegue para poder arrancar de cero: es la que hace falta para
+      # emitir las demas, y el propio servicio avisa si acaba usandola.
+      LITELLM_KEY: ${LITELLM_KEY_POLICIES:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       EMBED_MODEL: ${EMBED_MODEL}
       RAG_TOP_K: ${RAG_TOP_K}
@@ -437,6 +454,11 @@ services:
       CORPUS_DIR: /corpus
       ADMIN_USER: ${ADMIN_USER}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      # S-i: forzar Secure en la cookie cuando el TLS lo termina un proxy por
+      # delante. Si la peticion llega por HTTPS se detecta sola y esto sobra.
+      COOKIE_SEGURA: ${COOKIE_SEGURA:-false}
+      # S-h: registrar tambien quien CONSULTA datos personales.
+      AUDITAR_LECTURAS: ${AUDITAR_LECTURAS:-true}
       TZ: ${TZ}
     volumes:
       # rw: el panel permite editar las politicas. Es el unico bind mount de
@@ -479,6 +501,11 @@ services:
     environment:
       EDGE_URL: http://nginx:80
       LITELLM_URL: http://litellm:${LITELLM_PORT}
+      # S-b: clave virtual propia, con su lista de modelos y su presupuesto
+      # (scripts/gateway-keys.sh). La master key sigue aqui solo como
+      # repliegue para poder arrancar de cero: es la que hace falta para
+      # emitir las demas, y el propio servicio avisa si acaba usandola.
+      LITELLM_KEY: ${LITELLM_KEY_TESTER:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       DATABASE_URL: postgresql://${CHATBOT_DB_USER}:${CHATBOT_DB_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
       REDIS_HOST: ${REDIS_HOST}
@@ -514,7 +541,7 @@ services:
   # SEGURIDAD: el socket de Docker es una llave maestra del host. Va montado en
   # SOLO LECTURA y el puerto se publica SOLO en loopback — nunca como el 8011.
   dozzle:
-    image: amir20/dozzle:v8.13.12
+    image: amir20/dozzle@sha256:4bbd103837b12676369605b8062b68ad6ee5e85fbbe4c97f9c430da6207202ef  # amir20/dozzle:v8.13.12
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-dozzle
     restart: unless-stopped
     <<: *hardening
@@ -537,7 +564,7 @@ services:
   # Presentacion
   # ─────────────────────────────────────────────────────────────────────────
   demo-site:
-    image: nginx:1.27-alpine
+    image: nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10  # nginx:1.27-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-demo
     restart: unless-stopped
     <<: *hardening
@@ -569,7 +596,7 @@ services:
           memory: 128m
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10  # nginx:1.27-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-nginx
     restart: unless-stopped
     <<: *hardening
@@ -590,25 +617,35 @@ services:
       NGX_CHAT_RATE_LIMIT: ${CHAT_RATE_LIMIT}
       NGX_CHAT_MAX_BODY: ${CHAT_MAX_BODY}
       NGX_CHAT_UPSTREAM: "http://orchestrator:8080/chat"
+      # Sin la ruta: /healthz del edge consulta /readyz (S-f).
+      NGX_CHAT_UPSTREAM_BASE: "http://orchestrator:8080"
       NGX_CHAT_STREAM_UPSTREAM: "http://orchestrator:8080/chat"
       NGX_DEMO_UPSTREAM: "http://demo-site:80"
       TZ: ${TZ}
     volumes:
       - ./services/nginx/templates:/etc/nginx/templates:ro
       - ./services/nginx/conf.d/allowed_origins.map:/etc/nginx/conf.d/allowed_origins.map:ro
+      # S-i: bloque TLS. Lo genera scripts/gen-tls.sh y queda vacio si
+      # TLS_ENABLED=false — vacio, no ausente: nginx no arranca si falta.
+      - ./services/nginx/conf.d/tls.conf:/etc/nginx/conf.d/tls.conf:ro
+      - ./services/nginx/certs:/etc/nginx/certs:ro
       - ./services/widget/dist:/usr/share/nginx/html/widget:ro
     ports:
       # PUBLIC_BIND=127.0.0.1 por defecto: sin esto el chatbot queda accesible para
       # CUALQUIER dispositivo de la red local, sin autenticacion y gastando tokens
       # (dinero, si hay claves de nube). Ponlo a 0.0.0.0 solo a proposito.
       - "${PUBLIC_BIND:-127.0.0.1}:${PUBLIC_PORT}:80"
+      - "${PUBLIC_BIND:-127.0.0.1}:${TLS_PORT:-8443}:443"
     depends_on:
       demo-site:
         condition: service_started
       orchestrator:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz || exit 1"]
+      # /nginx-alive, no /healthz: la sonda del contenedor mide si NGINX vive.
+      # /healthz mide la cadena entera y haria que una caida de Postgres
+      # marcase nginx como enfermo, deteniendo lo que depende de el.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/nginx-alive || exit 1"]
       interval: 20s
       timeout: 5s
       retries: 5
