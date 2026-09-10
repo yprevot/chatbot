@@ -5,7 +5,7 @@
 > de leer las fases posteriores. Cada fase declara: objetivo, archivos que crea, contenido
 > clave, criterios de aceptación verificables por comando, y qué **no** debe tocar.
 >
-> Repositorio: `/Users/user/Projects/IA/Chatbot_n8n_local`
+> Repositorio: `Chatbot` (renombrado desde `Chatbot_n8n_local` el 2026-09-10, tras retirar n8n en la Fase 17)
 > Runtime: OrbStack (macOS, Apple Silicon M4 Max 48 GB) + Docker Compose v2
 > Puerto público local: **8011**
 > Fecha del plan: 2026-09-08
@@ -432,52 +432,54 @@ nginx reenvía el cuerpo tal cual y añade `X-Request-Id`, `X-Forwarded-For`, `X
 
 ---
 
-## 6. Estructura de carpetas objetivo
+## 6. Estructura de carpetas
+
+> Actualizada el **2026-09-10**. La versión original describía el objetivo de la
+> Fase 1; esto es lo que hay de verdad tras diecinueve fases.
 
 ```
-Chatbot_n8n_local/
-├── .env                          # NO versionar
+Chatbot/
+├── .env                          # NO versionar: contiene todas las contraseñas
 ├── .env.example
 ├── .gitignore
-├── Makefile                      # atajos: up, down, logs, pull-models, smoke, switch
+├── Makefile                      # up, down, smoke, test, panel, agencia-up…
 ├── README.md
-├── docker-compose.yml
+├── docker-compose.yml            # 12 servicios, perfiles: agencia · test
 ├── docker-compose.ollama.yml     # overlay del perfil ollama-container
 ├── docs/
-│   ├── PLAN.md                   # este documento
-│   ├── RUNBOOK.md                # operación diaria (Fase 10)
-│   └── API.md                    # contrato de /api/chat (Fase 10)
-├── n8n/
-│   └── workflows/
-│       └── chatbot.json          # workflow exportado, importable por CLI
+│   ├── PLAN.md                   # este documento: qué se construyó y por qué
+│   ├── DEPLOY.md                 # cómo replicarlo en otro entorno
+│   ├── PENDIENTE.md              # qué queda y qué mejoraría
+│   ├── RUNBOOK.md                # operación diaria
+│   ├── API.md                    # contrato de /api/chat
+│   ├── SECURITY.md               # auditoría, arreglos y riesgos aceptados
+│   ├── TESTS.md                  # qué cubre cada prueba y qué no
+│   ├── STREAMING.md              # SSE: preparado, no activado
+│   ├── guia.html                 # guía publicada
+│   └── politicas/*.md            # corpus del RAG (editable desde el panel)
 ├── scripts/
-│   ├── preflight.sh              # Fase 0
-│   ├── pull-models.sh            # descarga modelos en Ollama
-│   ├── switch-profile.sh         # local <-> cloud
-│   ├── import-workflows.sh       # carga chatbot.json en n8n
-│   ├── backup.sh                 # pg_dumpall + volumen de n8n (Fase 9)
-│   ├── restore.sh                # restauración (Fase 9)
-│   └── smoke-test.sh             # prueba end-to-end
+│   ├── bootstrap.sh              # de cero a chat funcionando
+│   ├── preflight.sh · migrate.sh · agencia-seed.sh
+│   ├── pull-models.sh · switch-profile.sh · gen-origins.sh · build-widget.sh
+│   ├── backup.sh · restore.sh
+│   ├── console.sh                # make chats/chat/errors/trace
+│   ├── smoke-test.sh             # 17 comprobaciones end-to-end
+│   └── lib.sh                    # utilidades compartidas
 └── services/
-    ├── demo-site/
-    │   └── public/
-    │       ├── index.html
-    │       └── styles.css
-    ├── litellm/
-    │   ├── config.local.yaml
-    │   └── config.cloud.yaml
-    ├── nginx/
-    │   ├── nginx.conf
-    │   └── templates/
-    │       └── default.conf.template
-    ├── postgres/
-    │   └── initdb/
-    │       └── 01-databases.sh
-    └── widget/
-        ├── src/
-        │   └── chat-widget.js
-        └── dist/
-            └── chat-widget.js    # copia servida (Fase 6 decide si hay minificado)
+    ├── orchestrator/             # /api/chat: memoria, bucle de herramientas, guardas
+    │   └── tools/                # catalogo · citas · politicas
+    ├── catalogo/                 # qué se ofrece y qué unidades hay (Fase 19)
+    ├── appointments/             # citas: horarios, anti doble-booking
+    ├── policies/                 # RAG con pgvector
+    ├── admin/                    # panel: 9 pantallas, usuarios, auditoría
+    │   └── templates/ · static/
+    ├── tester/                   # 131 pruebas (perfil "test", bajo demanda)
+    ├── agencia-db/initdb/        # 3 bases del negocio, un rol cada una
+    ├── postgres/                 # esquema del chat + initdb
+    ├── litellm/                  # config.local.yaml · config.cloud.yaml
+    ├── nginx/templates/          # edge: CORS, rate-limit, cabeceras
+    ├── demo-site/public/         # página de prueba
+    └── widget/src|dist/          # widget embebible
 ```
 
 ---
