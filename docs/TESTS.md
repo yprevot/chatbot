@@ -1,6 +1,6 @@
 # Banco de pruebas
 
-132 pruebas en un contenedor que **solo se levanta cuando se pide**. Corren contra el
+144 pruebas en un contenedor que **solo se levanta cuando se pide**. Corren contra el
 stack real —modelo incluido—, no contra dobles: lo que se quiere saber es si el sistema
 funciona, no si los mocks concuerdan.
 
@@ -44,7 +44,7 @@ No se solapan, se complementan:
 | Dónde | En el host | En un contenedor de la red interna |
 | Para qué | ¿Está el stack en pie? | ¿Se comporta bien, incluidos los bordes? |
 | Cuándo | Tras `bootstrap`, tras cada cambio de perfil | Antes de dar un cambio por bueno |
-| Alcance | 17 comprobaciones del camino feliz | 132 pruebas, con casos límite, dominio y seguridad |
+| Alcance | 17 comprobaciones del camino feliz | 144 pruebas, con casos límite, dominio y seguridad |
 
 `smoke-test.sh` sigue siendo el que usa `bootstrap.sh`, porque no necesita construir
 nada y responde en 40 segundos desde cero.
@@ -194,7 +194,7 @@ comprueba dos cosas: que el valor se guardó tal cual y que la tabla sigue viva.
 
 ```
 $ make test
-132 passed in 50.50s
+144 passed in 51.20s
 ```
 
 Tras esa pasada, la agenda real sigue en **0 citas** y las 2 que crean las pruebas están

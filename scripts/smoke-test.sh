@@ -81,17 +81,23 @@ denied=$(curl -s -i -X OPTIONS --max-time 10 "$BASE/api/chat" \
 [ "$denied" = "0" ] && ok "origen ajeno NO recibe CORS" || bad "un origen ajeno esta recibiendo CORS"
 
 head_ "8. Rate limit"
+# La rafaga tiene que ser CONCURRENTE de verdad. La version anterior hacia
+#   c=$(curl ... &)
+# y eso no lanza nada en paralelo: la sustitucion de comando espera a que se
+# cierre la salida, asi que las 30 peticiones salian en fila. A ~3 s cada una
+# —lo que tarda el modelo— eso consume tokens al mismo ritmo al que el cubo los
+# repone (20 r/m), y el 429 llegaba o no segun el dia. Aqui salen a la vez y se
+# recoge el codigo de cada una por fichero.
 hit429=0
+rl_tmp=$(mktemp -d)
 for i in $(seq 1 30); do
-  c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$BASE/api/chat" \
-       -H 'Content-Type: application/json' -d '{"sessionId":"rl","message":"x"}' &)
-done >/dev/null 2>&1
-wait
-for i in $(seq 1 12); do
-  c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/api/chat" \
-       -H 'Content-Type: application/json' -d '{"sessionId":"rl","message":"x"}')
-  [ "$c" = "429" ] && { hit429=1; break; }
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$BASE/api/chat" \
+       -H 'Content-Type: application/json' -d '{"sessionId":"rl","message":"x"}' \
+       > "$rl_tmp/$i" 2>/dev/null &
 done
+wait
+grep -qx 429 "$rl_tmp"/* 2>/dev/null && hit429=1
+rm -rf "$rl_tmp"
 [ "$hit429" = "1" ] && ok "el rate-limit devuelve 429 bajo rafaga" || warn "no se alcanzo el 429 (rate=$(env_get CHAT_RATE_LIMIT))"
 
 head_ "9. Cambio de escenario"

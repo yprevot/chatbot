@@ -391,6 +391,7 @@ services:
       EMBED_MODEL: ${EMBED_MODEL}
       RAG_TOP_K: ${RAG_TOP_K}
       RAG_MIN_SCORE: ${RAG_MIN_SCORE}
+      RAG_CUARENTENA: ${RAG_CUARENTENA:-true}
       CORPUS_DIR: /corpus
       TZ: ${TZ}
     volumes:

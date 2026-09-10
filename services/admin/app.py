@@ -578,7 +578,18 @@ async def ver_politicas(request: Request, f: str = ""):
     actual, contenido = None, ""
     if f and (p := fichero_valido(f)):
         actual, contenido = f, p.read_text(encoding="utf-8")
+
+    # S15: que el aviso viva en la pantalla mientras el texto siga publicado, y
+    # no solo en el mensaje del momento de guardar. Si el servicio no responde no
+    # se rompe la pantalla: se edita igual, simplemente sin el aviso.
+    avisos = []
+    try:
+        avisos = (await http.get(f"{POLICIES_URL}/avisos")).json().get("avisos", [])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("no se pudieron leer los avisos de políticas: %s", exc)
+
     return render("politicas.html", request, ficheros=ficheros, actual=actual, contenido=contenido,
+                  avisos=avisos,
                   ok=request.query_params.get("ok"), err=request.query_params.get("err"))
 
 
@@ -591,15 +602,35 @@ async def guardar_politica(request: Request, nombre: str, contenido: str = Form(
         return volver("/politicas", err="El documento es demasiado grande")
     antes = p.read_text(encoding="utf-8")
     p.write_text(contenido.replace("\r\n", "\n"), encoding="utf-8")
+
+    # S15: quien edita una politica habla en nombre del negocio. Si el texto trae
+    # frases dirigidas al asistente, queda anotado en la auditoria junto al cambio
+    # — el aviso de pantalla se puede ignorar, el registro no se borra.
+    patrones = []
+    try:
+        patrones = (await http.post(f"{POLICIES_URL}/analizar",
+                                    json={"texto": contenido})).json().get("patrones", [])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("no se pudo analizar la política: %s", exc)
+
     await auditar(inv, request, "politica.editar", nombre,
-                  {"bytes": len(antes)}, {"bytes": len(contenido)})
+                  {"bytes": len(antes)},
+                  {"bytes": len(contenido), "avisos": patrones or None})
 
     # Sin reindexar, el chat seguiria contestando con la version anterior.
     try:
         r = await http.post(f"{POLICIES_URL}/ingesta")
         d = r.json()
-        return volver("/politicas", f"{nombre} guardado y reindexado "
-                                    f"({d.get('nuevos',0)} fragmentos nuevos)")
+        msg = (f"{nombre} guardado y reindexado "
+               f"({d.get('nuevos',0)} fragmentos nuevos)")
+        if patrones:
+            # Se avisa, no se bloquea: un falso positivo que impide publicar una
+            # politica legitima cuesta mas que el ataque que evitaria.
+            return volver("/politicas", err=(
+                f"{msg}. OJO: el texto contiene frases dirigidas al asistente "
+                f"({', '.join(patrones)}). El chatbot podría obedecerlas delante "
+                f"de un cliente. Revísalo — queda registrado en la auditoría."))
+        return volver("/politicas", msg)
     except Exception as exc:  # noqa: BLE001
         log.error("reindexado fallido: %s", exc)
         return volver("/politicas", err=f"{nombre} se guardó, pero el reindexado falló. "

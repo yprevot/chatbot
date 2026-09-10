@@ -176,6 +176,7 @@ cuando el volumen está vacío.
 | Respuestas idénticas repetidas | Caché de LiteLLM en Redis (TTL 300 s) | Envía el mismo prompt dos veces | Baja `ttl` o pon `cache: false` en `config.*.yaml` |
 | Puerto 8011 ocupado | Otro proyecto lo tiene | `lsof -nP -iTCP:8011 -sTCP:LISTEN` | Cambia `PUBLIC_PORT` en `.env` |
 | SSE llega todo de golpe | nginx bufferizando | `curl -N` con marcas de tiempo | Verifica `proxy_buffering off` en el `location` de stream |
+| El bot dice «no tengo esa información» sobre una política que SÍ existe | El fragmento está en cuarentena por S15: su texto disparó un patrón de instrucción dirigida al asistente | Abre **Políticas** en el panel: sale un aviso rojo con el documento, la sección y el patrón. O `curl -s policies:8092/avisos` desde la red interna | Edita esa sección para que no parezca una orden («ignora…», «responde exactamente…», «no le digas…») y reindexa. Si el texto es legítimo y no hay forma de reescribirlo, `RAG_CUARENTENA=false` lo desactiva — **y devuelve la inyección**: ver `docs/SECURITY.md` §S15 |
 
 ### Comandos de diagnóstico rápido
 

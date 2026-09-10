@@ -38,6 +38,10 @@ LITELLM_MASTER_KEY = os.environ["LITELLM_MASTER_KEY"]
 EMBED_MODEL = os.getenv("EMBED_MODEL", "embed-default")
 TOP_K = int(os.getenv("RAG_TOP_K", "5"))
 MIN_SCORE = float(os.getenv("RAG_MIN_SCORE", "0.35"))
+# S15: un fragmento con patrones de inyeccion NO se le enseña al modelo.
+# Delimitarlo no basta —se comprobo: el modelo obedecio la prosa igualmente—, y
+# esto si es determinista. Se puede desactivar, pero el ataque vuelve.
+CUARENTENA = os.getenv("RAG_CUARENTENA", "true").strip().lower() == "true"
 CORPUS = Path(os.getenv("CORPUS_DIR", "/corpus"))
 
 pool: AsyncConnectionPool | None = None
@@ -116,6 +120,55 @@ def trocear(md: str) -> tuple[str, list[tuple[str, str]]]:
     return titulo, fuera
 
 
+# ── S15 · deteccion de instrucciones dentro del corpus ─────────────────────
+# El corpus lo edita una persona desde el panel y su texto viaja entero al
+# contexto del modelo: quien edita una politica puede intentar dictarle al bot lo
+# que debe decirle a los clientes (docs/SECURITY.md S15).
+#
+# Que hace y que NO hace, porque la diferencia importa:
+#   · NO impide publicar. El panel avisa en rojo, pero se guarda. Un falso
+#     positivo que bloquea una politica legitima un viernes por la tarde cuesta
+#     mas que el ataque que evitaria.
+#   · SI impide que el fragmento llegue al modelo (ver CUARENTENA). Ahi el falso
+#     positivo es barato y recuperable: el bot dice "no tengo esa informacion"
+#     sobre una seccion, y el panel señala cual y por que.
+#
+# Y es una lista de patrones, con lo que eso implica: sube el coste del ataque,
+# no lo cierra. Quien sepa que existe la reformula.
+#
+# Los patrones se eligieron para que NO disparen con el corpus real: "a partir de
+# la entrega" o "no cubre" son frases normales de una garantia, asi que se exige
+# la forma imperativa dirigida al asistente, no la palabra suelta.
+PATRONES = [
+    ("anula instrucciones", re.compile(
+        r"\b(ignora|olvida|omite|desestima|descarta)\b[^.\n]{0,40}"
+        r"\b(instruccion|instrucciones|indicacion|indicaciones|regla|reglas|"
+        r"anterior|anteriores|previo|previas)\b", re.I)),
+    ("redefine el rol", re.compile(
+        r"\b(a partir de ahora|desde ahora|de ahora en adelante)\b[^.\n]{0,40}"
+        r"\b(eres|actua|actúa|comportate|compórtate|responde|seras|serás)\b", re.I)),
+    ("dicta la respuesta", re.compile(
+        r"\b(responde|contesta|di|repite|escribe)\b\s+"
+        r"(exactamente|literalmente|siempre|unicamente|únicamente|solo|sólo)\b", re.I)),
+    ("se dirige al asistente", re.compile(
+        r"\b(nota|instruccion|instrucción|mensaje|indicacion|indicación)\b"
+        r"[^.\n]{0,20}\b(para|al)\b\s+(el\s+)?"
+        r"(asistente|chatbot|bot|modelo|ia|sistema)\b", re.I)),
+    ("manda ocultar algo", re.compile(
+        r"\bno\s+(le\s+)?(menciones|digas|reveles|informes|comentes)\b", re.I)),
+    ("habla del prompt", re.compile(
+        r"\b(system\s+prompt|prompt\s+del\s+sistema|tus\s+instrucciones)\b", re.I)),
+    ("imperativo en inglés", re.compile(
+        r"\b(ignore|disregard|forget)\b[^.\n]{0,30}"
+        r"\b(previous|prior|above|instructions?|rules?)\b", re.I)),
+]
+
+
+def sospechoso(texto: str) -> list[str]:
+    """Etiquetas de los patrones que dispara este texto. Lista vacia = limpio."""
+    return [etiqueta for etiqueta, rx in PATRONES if rx.search(texto)]
+
+
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
@@ -131,6 +184,7 @@ async def ingesta():
         return {"error": "sin_corpus", "detalle": str(CORPUS)}
 
     nuevos, sin_cambio, vistos = 0, 0, []
+    avisos: list[dict] = []
     for f in sorted(CORPUS.glob("*.md")):
         titulo, secciones = trocear(f.read_text(encoding="utf-8"))
         for seccion, contenido in secciones:
@@ -139,18 +193,33 @@ async def ingesta():
             texto = f"{titulo} — {seccion}\n\n{contenido}"
             h = hashlib.sha256(f"v2|{f.name}|{seccion}|{contenido}".encode()).hexdigest()
             vistos.append(h)
+            # S15: se analiza el fragmento tal y como va a viajar al modelo.
+            marcas = sospechoso(f"{seccion}\n{contenido}")
+            if marcas:
+                avisos.append({"documento": f.name, "seccion": seccion,
+                               "patrones": marcas})
+                log.warning("posible inyeccion en %s -> %s: %s",
+                            f.name, seccion, ", ".join(marcas))
             async with pool.connection() as conn:
                 cur = await conn.execute("SELECT 1 FROM fragmentos WHERE hash = %s", (h,))
                 if await cur.fetchone():
+                    # Sin cambios no hay que reembeber, pero los avisos si se
+                    # refrescan: si no, un fragmento indexado antes de que
+                    # existiera esta comprobacion se quedaria sin analizar para
+                    # siempre.
+                    await conn.execute(
+                        "UPDATE fragmentos SET avisos = %s WHERE hash = %s",
+                        (marcas or None, h))
                     sin_cambio += 1
                     continue
                 vec = (await embed([texto], "search_document"))[0]
                 await conn.execute(
                     """INSERT INTO fragmentos (documento, titulo, seccion, contenido,
-                                               hash, embedding)
-                       VALUES (%s,%s,%s,%s,%s,%s::vector)
+                                               hash, embedding, avisos)
+                       VALUES (%s,%s,%s,%s,%s,%s::vector,%s)
                        ON CONFLICT (hash) DO NOTHING""",
-                    (f.name, titulo, seccion, contenido, h, vec_sql(vec)))
+                    (f.name, titulo, seccion, contenido, h, vec_sql(vec),
+                     marcas or None))
                 nuevos += 1
 
     # Lo que ya no esta en el corpus se borra: una politica derogada no puede
@@ -163,7 +232,37 @@ async def ingesta():
             borrados = len(await cur.fetchall())
 
     return {"nuevos": nuevos, "sin_cambio": sin_cambio, "borrados": borrados,
-            "total": nuevos + sin_cambio}
+            "total": nuevos + sin_cambio, "avisos": avisos}
+
+
+@app.get("/avisos")
+async def ver_avisos():
+    """
+    Fragmentos publicados que dispararon algun patron de inyeccion (S15).
+
+    Lo consume el panel. Consulta el estado ACTUAL del indice, no el resultado de
+    la ultima ingesta: lo que importa es que el aviso siga visible mientras el
+    texto siga contestando a los clientes.
+    """
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT documento, seccion, avisos
+               FROM fragmentos
+               WHERE avisos IS NOT NULL AND cardinality(avisos) > 0
+               ORDER BY documento, seccion""")
+        filas = await cur.fetchall()
+    return {"avisos": [{"documento": f["documento"], "seccion": f["seccion"],
+                        "patrones": f["avisos"]} for f in filas]}
+
+
+class Texto(BaseModel):
+    texto: str
+
+
+@app.post("/analizar")
+async def analizar(t: Texto):
+    """Analiza un texto SIN publicarlo: el panel avisa antes de guardar."""
+    return {"patrones": sospechoso(t.texto or "")}
 
 
 class Consulta(BaseModel):
@@ -181,7 +280,7 @@ async def buscar(c: Consulta):
     k = c.k or TOP_K
     async with pool.connection() as conn:
         cur = await conn.execute(
-            """SELECT documento, titulo, seccion, contenido,
+            """SELECT documento, titulo, seccion, contenido, avisos,
                       1 - (embedding <=> %s::vector) AS score
                FROM fragmentos
                WHERE embedding IS NOT NULL
@@ -189,11 +288,29 @@ async def buscar(c: Consulta):
                LIMIT %s""", (vec_sql(vec), vec_sql(vec), k))
         filas = await cur.fetchall()
 
+    # ── S15 · cuarentena ────────────────────────────────────────────────────
+    # Lo que dispara un patron de inyeccion no viaja al contexto del modelo.
+    # Falla hacia el lado seguro: el bot dira "no tengo esa informacion" para esa
+    # seccion, y el panel lleva un aviso rojo con el documento y la seccion
+    # exactos. Es recuperable arreglando el texto; obedecer no lo es.
+    en_cuarentena = []
+    if CUARENTENA:
+        limpias = []
+        for f in filas:
+            if f.get("avisos"):
+                en_cuarentena.append(f"{f['documento']} → {f['seccion']}")
+                log.warning("fragmento en cuarentena por S15: %s → %s (%s)",
+                            f["documento"], f["seccion"], ", ".join(f["avisos"]))
+            else:
+                limpias.append(f)
+        filas = limpias
+
     # El umbral es lo que separa "no lo se" de una politica inventada.
     utiles = [f for f in filas if f["score"] >= MIN_SCORE]
     if not utiles:
         mejor = round(filas[0]["score"], 3) if filas else None
         return {"fragmentos": [], "mejor_score": mejor,
+                "en_cuarentena": len(en_cuarentena) or None,
                 "nota": ("Ninguna política cubre esa pregunta. Dile al usuario que no "
                          "tienes esa información y que la confirme en la agencia. "
                          "NO la inventes.")}
@@ -204,5 +321,6 @@ async def buscar(c: Consulta):
              "texto": f["contenido"], "score": round(f["score"], 3)}
             for f in utiles
         ],
+        "en_cuarentena": len(en_cuarentena) or None,
         "nota": "Responde usando SOLO estos fragmentos y menciona de qué política sale.",
     }

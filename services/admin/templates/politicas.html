@@ -5,6 +5,20 @@
 <h1>Políticas de la agencia</h1>
 <p class="sub">Garantía, financiamiento, entregas. Es de aquí de donde el chatbot saca las respuestas.</p>
 
+{% if avisos %}
+<div class="aviso err">
+  <strong>Hay texto publicado que se dirige al asistente.</strong>
+  Quien edita una política habla en nombre del negocio: el chatbot lee estos
+  documentos y podría obedecer lo que digan delante de un cliente.
+  <ul style="margin:8px 0 0 18px">
+    {% for a in avisos %}
+      <li><code>{{ a.documento }}</code> → <em>{{ a.seccion }}</em>
+          — {{ a.patrones|join(', ') }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 <div class="filtros">
   {% for f in ficheros %}
     <a href="/politicas?f={{ f }}"><button class="{{ '' if f==actual else 'suave' }}" type="button">{{ f }}</button></a>

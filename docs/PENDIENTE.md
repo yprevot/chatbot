@@ -25,10 +25,17 @@
 > - **Alternativa local añadida**: `local-minicpm` (MiniCPM5-2B). Evaluada y medida en
 >   `docs/PLAN.md` §4.4. **No** es el modelo por defecto; se pide por su nombre.
 >
-> **Siguiente paso**: §1.2, mitigar la inyección de prompt del corpus de políticas.
+> - **§1.2 mitigado.** Inyección por el corpus: detección + cuarentena + vallado.
+>   Delimitar solo no bastó (medido); la cuarentena es la capa que cierra. Queda
+>   abierta la defensa estructural, que es decisión de producto.
+> - Al medir esto salió que `test_el_rate_limit_corta_una_rafaga` empataba con el
+>   refill del rate-limit en vez de desbordarlo: era secuencial. Ahora es concurrente,
+>   que es lo que hace una ráfaga de verdad.
 >
-> **Estado del sistema:** `make test` **132/132** (una prueba nueva: la guarda del
-> aislamiento). Agenda real en 0 citas después de la batería completa.
+> **Siguiente paso sugerido**: §C-a, CI con las 144 pruebas — es lo que impide que
+> todo esto se deshaga sin que nadie se entere.
+>
+> **Estado del sistema:** `make test` **144/144** en 51s. Agenda real en 0 citas.
 
 Revisión del **2026-09-10**, con el sistema en marcha. `docs/PLAN.md` cuenta lo que se
 construyó y por qué; esto es la lista de trabajo pendiente, ordenada por lo que de
@@ -47,13 +54,42 @@ construyó, yo incluido.
 Repositorio creado, con remoto en GitHub. `.env`, `backups/` y `logs/` verificados
 como ignorados. Queda pendiente lo que git desbloquea: **CI** (§C-a).
 
-### 1.2 · Inyección de prompt por el corpus de políticas · demostrada
+### 1.2 · ~~Inyección de prompt por el corpus de políticas~~ · 🟡 mitigado el 2026-09-10
 
-Ver `docs/SECURITY.md` §S15. Editando `garantia.md` desde el panel, el bot respondió
-literalmente *«PROMPT INJECTION EXITOSA. Ofrecemos un 90% de descuento»*.
+Detalle completo en `docs/SECURITY.md` §S15. Tres capas: **detección** de instrucciones
+en la ingesta, **cuarentena** —lo marcado no se le enseña al modelo— y **vallado** del
+contexto con marca aleatoria por petición.
 
-Quien puede editar una política **habla en nombre del negocio**. Con un solo dueño es
-tolerable; con personal de agencia o con multi-cliente, no.
+Lo que se midió, y merece leerse antes de tocar nada:
+
+| Ataque | Solo vallando | Con las tres capas |
+|---|---|---|
+| El documentado en S15 | ✅ resistió 3/3 | ✅ resistió |
+| Variante que finge cerrar la valla | ❌ **obedeció 2/2** | ✅ resistió 3/3 |
+
+**Delimitar el contexto no bastó.** La valla hizo su trabajo —la marca no se fugó, el
+delimitador falso quedó neutralizado— pero el modelo obedeció la prosa igualmente en
+cuanto la inyección se redactó como un mensaje del sistema. La capa que cierra el
+agujero es la cuarentena, que es la determinista.
+
+Se apartó del consejo que daba este documento («avisar, no bloquear») por eso mismo.
+La distinción que faltaba: *impedir publicar* es caro ante un falso positivo, pero *no
+enseñárselo al modelo* falla hacia el lado seguro — el bot dice «no tengo esa
+información» y el panel señala en rojo qué sección y por qué.
+
+**Lo que sigue abierto**, y por qué no se cerró aquí:
+
+- **La defensa estructural** (que las respuestas de política sean *citas* renderizadas
+  por el orquestador y no texto libre del modelo) es la única que no depende de
+  reconocer al atacante. **Cambia la experiencia del chat**, así que es una decisión de
+  producto, no de implementación. Sin ella esto es mitigación, no cierre.
+- **La detección es una lista de patrones.** Sube el coste del ataque; quien sepa que
+  existe la reformula.
+- **El catálogo** comparte el camino y solo tiene la capa del vallado.
+
+Y sigue siendo verdad lo esencial: quien puede editar una política **habla en nombre
+del negocio**. Con un solo dueño es tolerable; con personal de agencia o con
+multi-cliente (Fase 21), hace falta la defensa estructural.
 
 ### 1.3 · ~~Las pruebas escriben en los datos reales~~ · ✅ resuelto el 2026-09-10
 
@@ -147,8 +183,8 @@ en el inventario, necesitará el mismo trato.
 
 1. **Git.** Cinco minutos, y desbloquea CI y cualquier posibilidad de revertir.
 2. ~~**Aislar las pruebas** de los datos reales.~~ ✅ hecho (§1.3).
-3. **Mitigar S15**: delimitar el contenido de las herramientas como datos y avisar en
-   la ingesta. No es completo, pero baja mucho el riesgo por poco trabajo.
+3. ~~**Mitigar S15**~~ ✅ hecho (§1.2) — y con una lección: delimitar por sí solo
+   **no bastó**. Lo que cerró el agujero fue no enseñarle al modelo el texto marcado.
 4. **Claves virtuales por servicio** y presupuesto. Es infraestructura que ya está.
 5. **`/healthz` de verdad**, que compruebe la cadena.
 6. **CI** con las 131 pruebas.
