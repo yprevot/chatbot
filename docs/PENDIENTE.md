@@ -1,5 +1,23 @@
 # Qué queda y qué mejoraría
 
+> ## Dónde lo dejamos · 2026-09-10
+>
+> **Rama de trabajo:** `mantenimiento/pendientes-criticos` (parte de `main`, que ya
+> tiene todo el proyecto). Sin subir al remoto todavía.
+>
+> **Hecho en la última sesión:**
+> - Git configurado por el dueño; `.env` verificado como ignorado.
+> - El proyecto se renombró de `Chatbot_n8n_local` a `Chatbot`. **Los contenedores
+>   seguían montando la ruta antigua ya eliminada**: respondían, pero ningún cambio en
+>   los ficheros les habría llegado. Se recreó el stack desde la ruta nueva.
+> - Documentación sincronizada con el renombrado (sección 6 del plan).
+> - Limpiadas 24 citas ficticias que las pruebas habían dejado ocupando huecos reales.
+>
+> **Siguiente paso acordado**, por orden: aislar las pruebas de los datos reales
+> (§1.3), luego mitigar la inyección de prompt (§1.2).
+>
+> **Estado del sistema:** 11 servicios sanos, `make smoke` 17/0, `make test` 131/131.
+
 Revisión del **2026-09-10**, con el sistema en marcha. `docs/PLAN.md` cuenta lo que se
 construyó y por qué; esto es la lista de trabajo pendiente, ordenada por lo que de
 verdad duele primero.
@@ -12,20 +30,10 @@ construyó, yo incluido.
 
 ## 1 · Urgente
 
-### 1.1 · No hay control de versiones
+### 1.1 · ~~No hay control de versiones~~ · ✅ resuelto el 2026-09-10
 
-```
-$ git rev-parse --is-inside-work-tree
-fatal: not a git repository
-```
-
-Diecinueve fases, 131 pruebas y varios miles de líneas existen **solo como ficheros en
-disco**. Sin historial, sin ramas, sin forma de revertir un cambio, sin poder ver qué
-cambió entre dos estados y sin posibilidad de CI. Hay un `.gitignore` cuidado que no
-protege nada porque no hay repositorio.
-
-Es lo primero, y cuesta cinco minutos. **Antes de tocar el `.env`**: comprobar que
-está ignorado, porque contiene todas las contraseñas.
+Repositorio creado, con remoto en GitHub. `.env`, `backups/` y `logs/` verificados
+como ignorados. Queda pendiente lo que git desbloquea: **CI** (§C-a).
 
 ### 1.2 · Inyección de prompt por el corpus de políticas · demostrada
 
