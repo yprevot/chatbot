@@ -109,8 +109,17 @@ alt=$(curl -sf --max-time 120 "$LL/v1/chat/completions" -H "Authorization: Beare
   -H 'Content-Type: application/json' \
   -d '{"model":"chat-default","messages":[{"role":"user","content":"di: ok"}],"max_tokens":10}' \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["choices"][0]["message"]["content"][:40])' 2>/dev/null || true)
-[ -n "$alt" ] && ok "el perfil '$other' tambien responde (sin tocar el orquestador)" \
-              || warn "el perfil '$other' no respondio — normal si no hay API key de nube configurada"
+# El motivo probable depende de HACIA DONDE se prueba: sin clave la nube no
+# contesta; y yendo a local, Ollama puede tardar mas que el timeout en recargar
+# el modelo en memoria. Decir siempre "falta la API key" despista justo al que
+# esta depurando.
+if [ -n "$alt" ]; then
+  ok "el perfil '$other' tambien responde (sin tocar el orquestador)"
+elif [ "$other" = "cloud" ]; then
+  warn "el perfil 'cloud' no respondio — normal si no hay API key de nube configurada"
+else
+  warn "el perfil 'local' no respondio — normal si Ollama tarda en cargar el modelo"
+fi
 bash scripts/switch-profile.sh "$PROFILE_ORIG" >/dev/null 2>&1 || true
 sleep 4
 ok "perfil restaurado a '$PROFILE_ORIG'"
