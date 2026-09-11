@@ -404,6 +404,67 @@ que nota el usuario— y sin cerrar C-d, la curva de herramientas que sigue sin 
 Donde encaja hoy es en `chat-fast`, si alguna vez se quiere una tarea local que
 agradezca criterio por encima de velocidad.
 
+### 4.5 La curva de herramientas, medida (2026-09-11)
+
+`make medir-herramientas` sustituye la observación «6 sí, 8 no» que este plan
+arrastraba. Era **una** observación suelta, hecha de pasada y confundida con otro
+fallo, y condicionaba decisiones reales: cuántos dominios caben en un cliente, si
+se puede añadir un vertical sin partir el bot.
+
+Medido con `qwen2.5:7b-instruct`, el prompt de sistema real y 5 repeticiones por
+caso. Los señuelos son plausibles para una agencia (seguros, taller, placas…);
+con señuelos absurdos la curva saldría plana y falsa.
+
+| herramientas | aciertos | llama a la que no era | no llama | latencia |
+|---|---|---|---|---|
+| 2 | 82 % | 0 | 7 | 0,6 s |
+| 4 | 75 % | 0 | 10 | 0,6 s |
+| 6 *(producción)* | 75 % | 0 | 10 | 0,6 s |
+| 8 | 80 % | 0 | 8 | 0,6 s |
+| 12 | 75 % | 0 | 10 | 0,7 s |
+| 16 | 62 % | 0 | 15 | 0,7 s |
+
+**La conclusión no es la que esperábamos.** No hay un acantilado entre 6 y 8: la
+curva es casi plana hasta 12 y solo se hunde a 16. Lo que decide el acierto no es
+**cuántas** herramientas hay, sino **cuál** y **cómo está redactada la pregunta**:
+
+| caso | 2 | 4 | 6 | 8 | 12 | 16 |
+|---|---|---|---|---|---|---|
+| «¿Tienen el Tiguan Highline en azul?» | 5 | 5 | 5 | 5 | 5 | 5 |
+| «¿Cuántos Polo les quedan?» | 5 | 5 | 5 | 5 | 5 | 5 |
+| «¿Qué trae el Taos Comfortline?» | 5 | 5 | 5 | 5 | 5 | 5 |
+| «Quiero agendar una cita **para ver un coche**» | 0 | 0 | 0 | 0 | 0 | 0 |
+| «¿Cuánto dura la garantía?» | 5 | 2 | 5 | 5 | 5 | 0 |
+| «¿Cuál es el enganche mínimo para financiar?» | 2 | 0 | 0 | 2 | 0 | 0 |
+| «Hola, buenos días» *(ninguna)* | 5 | 5 | 5 | 5 | 5 | 5 |
+
+Tres cosas que esto enseña y el número agregado escondía:
+
+1. **El fallo es siempre por omisión, nunca por confusión.** Cero veces en toda la
+   medición eligió la herramienta equivocada. Cuando falla, no llama. Eso descarta
+   «se lía con tantas opciones» y apunta a otra cosa: no reconoce que la pregunta
+   pide consultar.
+
+2. **El catálogo es sólido y las políticas no.** `buscar_catalogo` y `ficha_item`
+   aciertan 5/5 con 16 herramientas encima. `consultar_politica` falla con **dos**.
+   Su descripción menciona «financiamiento» explícitamente y aun así el enganche no
+   la dispara: el problema está en la redacción de la herramienta, no en la
+   cantidad.
+
+3. **Los saludos nunca provocan una llamada.** 5/5 en todos los tamaños. La guarda
+   contra llamar de más funciona y no hace falta tocarla.
+
+> **Qué mide y qué no.** Mide la elección del **modelo**, no el comportamiento de
+> punta a punta. El orquestador tiene atajos deterministas (`ACCIONES_DIRECTAS`)
+> para las frases exactas de sus botones: «quiero agendar una cita» no llega al
+> modelo. Por eso ese caso sale 0/5 aquí y funciona en el chat — y por eso
+> «quiero agendar una cita **para ver un coche**», que no coincide con el atajo,
+> sí falla de verdad. Es el caso C-f.
+
+**Consecuencia para la Fase 21 (multi-cliente):** el temor de que añadir dominios
+rompiera el bot no se sostiene hasta ~12 herramientas. Lo que sí hay que cuidar es
+la redacción de cada herramienta nueva, y volver a pasar esta medida después.
+
 ---
 
 ## 5. Contratos
