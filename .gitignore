@@ -1,5 +1,6 @@
 # Secretos y estado local
 .env
+.env.bak-*
 n8n/credentials/*.json
 !n8n/credentials/.gitkeep
 

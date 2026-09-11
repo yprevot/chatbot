@@ -1,0 +1,171 @@
+name: CI
+
+# Existe porque las 150 pruebas se ejecutaban a mano (C-a de docs/PENDIENTE.md).
+# En una sola sesion se colaron dos regresiones que solo aparecieron porque
+# alguien se acordo de correrlas: un volcado JSON en la respuesta al usuario y
+# dos pruebas de rafaga que se caian al engordar el prompt del sistema.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # Un push nuevo cancela el anterior de la misma rama: nadie espera el
+  # resultado de un commit que ya han reemplazado.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Señal en menos de un minuto, sin levantar nada ────────────────────────
+  estatico:
+    name: Comprobaciones estaticas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sintaxis de los scripts de shell
+        run: |
+          fallos=0
+          for f in scripts/*.sh; do
+            bash -n "$f" || { echo "::error file=$f::error de sintaxis"; fallos=1; }
+          done
+          exit $fallos
+
+      - name: Sintaxis de los servicios Python
+        run: |
+          python3 -m compileall -q services/*/app.py services/orchestrator/tools/ \
+                                   services/tester/tests/
+
+      - name: El .env de ejemplo cubre todo lo que usa el compose
+        run: |
+          bash scripts/ci-env.sh --forzar
+          # Variables ${X} referenciadas en el compose que no existen en .env.
+          # Sin esto, una variable nueva se olvida en .env.example y el stack
+          # arranca a medias en la maquina del siguiente.
+          python3 - <<'PY'
+          import re, pathlib, sys
+          compose = pathlib.Path("docker-compose.yml").read_text()
+          env = {l.split("=",1)[0] for l in pathlib.Path(".env").read_text().splitlines()
+                 if l and not l.startswith("#") and "=" in l}
+          # ${VAR}, ${VAR:-def}. Las que traen valor por defecto no son obligatorias.
+          faltan = sorted({m.group(1) for m in re.finditer(r"\$\{([A-Z_][A-Z0-9_]*)\}", compose)} - env)
+          if faltan:
+              print("::error::faltan en .env.example: " + ", ".join(faltan))
+              sys.exit(1)
+          print(f"{len(env)} variables declaradas; ninguna referencia suelta")
+          PY
+
+      - name: El compose es valido
+        run: docker compose --env-file .env config >/dev/null
+
+      - name: Ninguna imagen de terceros con etiqueta movil
+        run: |
+          # S-a: todas van por digest. Un tag como ':latest' o ':main-stable'
+          # puede cambiar de contenido sin que nadie lo pida.
+          sueltas=$(grep -nE '^\s*image:\s+' docker-compose.yml docker-compose.ollama.yml \
+                    | grep -v '@sha256:' | grep -v ':local' || true)
+          if [ -n "$sueltas" ]; then
+            echo "::error::imagenes sin fijar por digest:"; echo "$sueltas"; exit 1
+          fi
+          echo "todas las imagenes de terceros van por digest"
+
+      - name: No hay secretos en lo que se versiona
+        run: |
+          # .env esta ignorado; esto caza el despiste de commitear uno.
+          if git ls-files --error-unmatch .env 2>/dev/null; then
+            echo "::error::.env esta versionado"; exit 1
+          fi
+          if git ls-files | grep -qE '\.(key|pem)$'; then
+            echo "::error::hay claves privadas versionadas"; exit 1
+          fi
+          # Una clave de OpenRouter o de LiteLLM pegada en un fichero del repo.
+          if git grep -nE 'sk-or-v1-[0-9a-f]{16}|sk-ant-api[0-9]{2}-' -- . ':!docs' ; then
+            echo "::error::parece haber una API key en el repositorio"; exit 1
+          fi
+          echo "sin secretos aparentes"
+
+  # ── El stack de verdad, con un modelo pequeño ─────────────────────────────
+  pruebas:
+    name: Bateria contra el stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar .env
+        run: bash scripts/ci-env.sh --forzar
+
+      - name: Apuntar a Ollama en contenedor
+        run: |
+          # En CI no hay Ollama nativo. Y modelos MINUSCULOS: aqui no se mide la
+          # calidad de las respuestas —eso son las pruebas 'slow', que se quedan
+          # fuera— sino que la infraestructura responde y los contratos se
+          # cumplen. Un 7B en CPU tardaria horas y no diria nada mas.
+          sed -i 's|^OLLAMA_MODE=.*|OLLAMA_MODE=container|' .env
+          sed -i 's|^OLLAMA_BASE_URL=.*|OLLAMA_BASE_URL=http://ollama:11434|' .env
+          sed -i 's|^OLLAMA_CHAT_MODEL=.*|OLLAMA_CHAT_MODEL=qwen2.5:0.5b-instruct|' .env
+          sed -i 's|^OLLAMA_FAST_MODEL=.*|OLLAMA_FAST_MODEL=qwen2.5:0.5b-instruct|' .env
+          sed -i 's|^OLLAMA_ALT_MODEL=.*|OLLAMA_ALT_MODEL=|' .env
+          sed -i 's|^LLM_PROFILE=.*|LLM_PROFILE=local|' .env
+          # El contenedor de Ollama es lento en CPU; sin esto los turnos con
+          # modelo caducan antes de tiempo y la pasada falla por el reloj.
+          sed -i 's|^CHAT_MODEL_TIMEOUT=.*|CHAT_MODEL_TIMEOUT=300|' .env
+
+      - name: Cachear los modelos de Ollama
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama-ci
+          key: ollama-${{ hashFiles('.github/workflows/ci.yml') }}
+
+      - name: Levantar el stack
+        run: |
+          bash scripts/gen-origins.sh
+          bash scripts/gen-tls.sh
+          docker compose --env-file .env -f docker-compose.yml -f docker-compose.ollama.yml \
+            --profile ollama-container --profile agencia up -d --build
+          echo "esperando a Ollama…"
+          for i in $(seq 1 60); do
+            docker compose --env-file .env exec -T ollama ollama list >/dev/null 2>&1 && break
+            sleep 5
+          done
+
+      - name: Descargar los modelos
+        run: |
+          docker compose --env-file .env exec -T ollama ollama pull qwen2.5:0.5b-instruct
+          docker compose --env-file .env exec -T ollama ollama pull nomic-embed-text
+
+      - name: Esperar a que todo este sano
+        run: |
+          for i in $(seq 1 60); do
+            enfermos=$(docker ps --filter "name=chatbot-" --filter "health=unhealthy" -q | wc -l)
+            arrancando=$(docker ps --filter "name=chatbot-" --filter "health=starting" -q | wc -l)
+            [ "$enfermos" = "0" ] && [ "$arrancando" = "0" ] && break
+            sleep 5
+          done
+          docker ps --filter "name=chatbot-" --format '{{.Names}}\t{{.Status}}'
+
+      - name: Cargar datos de la agencia
+        run: |
+          bash scripts/agencia-seed.sh
+          bash scripts/migrate.sh
+          bash scripts/gateway-keys.sh
+          docker compose --env-file .env up -d --force-recreate orchestrator policies
+          sleep 20
+          curl -sf --max-time 60 -X POST http://127.0.0.1:8092/ingesta >/dev/null 2>&1 \
+            || docker compose --env-file .env exec -T policies \
+                 python -c "import urllib.request;urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8092/ingesta',method='POST'),timeout=120)"
+
+      - name: Bateria de pruebas (sin las que miden al modelo)
+        run: make test ARGS='-m "not slow" -q'
+
+      - name: Prueba de humo
+        if: always()
+        run: make smoke
+
+      - name: Logs si algo ha fallado
+        if: failure()
+        run: |
+          docker compose --env-file .env logs --tail=120 orchestrator litellm policies nginx || true
+          docker ps -a --filter "name=chatbot-"
