@@ -603,6 +603,26 @@ async def _comprueba_cadena() -> tuple[int, dict[str, Any]]:
         except Exception:  # noqa: BLE001 — la sonda nunca puede tumbar la peticion
             pass
 
+    # C-g · el presupuesto propio. LiteLLM corta cuando se agota y esa es toda la
+    # noticia que llega: enterarse despues es enterarse con el chat ya caido.
+    # La clave virtual puede leer SU info y no la de las demas (403), que es
+    # justo el reparto que se buscaba en S-b.
+    if sano and http is not None and os.getenv("LITELLM_KEY"):
+        try:
+            base = LITELLM_BASE_URL.rsplit("/v1", 1)[0]
+            r = await http.get(f"{base}/key/info",
+                               headers={"Authorization": f"Bearer {LITELLM_KEY}"},
+                               timeout=5)
+            info = (r.json() or {}).get("info") or {}
+            tope, gasto = info.get("max_budget"), float(info.get("spend") or 0)
+            if tope:
+                pct = round(100 * gasto / float(tope), 1)
+                # Solo se publica si ya duele: un 0,0% en cada sonda es ruido.
+                if pct >= float(os.getenv("GASTO_UMBRAL_PCT", "75")):
+                    detalle["presupuesto_usado_pct"] = pct
+        except Exception:  # noqa: BLE001 — la sonda nunca tumba la peticion
+            pass
+
     return (200 if sano else 503), {"status": "ok" if sano else "degradado", **detalle}
 
 

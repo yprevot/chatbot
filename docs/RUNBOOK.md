@@ -177,6 +177,7 @@ cuando el volumen está vacío.
 | Puerto 8011 ocupado | Otro proyecto lo tiene | `lsof -nP -iTCP:8011 -sTCP:LISTEN` | Cambia `PUBLIC_PORT` en `.env` |
 | `/healthz` devuelve 503 | La cadena está rota: el cuerpo dice qué eslabón | `curl -s localhost:8011/healthz` | Mira `postgres` y `gateway` en la respuesta; si dice «el orquestador no responde», `docker compose logs orchestrator` |
 | Un cliente recibe 429 con «esta conversación ha alcanzado su límite» | Límite por conversación (S-g), no el de IP | `CHAT_RATE_SESSION` en `.env` | Súbelo si el caso de uso lo justifica; el contador vive en Redis y caduca solo |
+| `/healthz` trae `presupuesto_usado_pct` | Un servicio se acerca a su tope del gateway | `make gasto` | Sube `GW_BUDGET_<SERVICIO>` en `.env` y `make gateway-keys ARGS=--rotar`. Si no, LiteLLM cortará al 100 % y el chat caerá |
 | `/healthz` trae `repliegues_15min` | El proveedor de nube falla y contesta el modelo LOCAL. El chat funciona, pero peor | `make errors \| grep fallback` dice de qué alias a qué modelo | Mira la clave del proveedor y su cuota. El estado sigue siendo `ok` a propósito: el chat responde, y sacarlo de un balanceador sería peor que el problema |
 | SSE llega todo de golpe | nginx bufferizando | `curl -N` con marcas de tiempo | Verifica `proxy_buffering off` en el `location` de stream |
 | El bot dice «no tengo esa información» sobre una política que SÍ existe | El fragmento está en cuarentena por S15: su texto disparó un patrón de instrucción dirigida al asistente | Abre **Políticas** en el panel: sale un aviso rojo con el documento, la sección y el patrón. O `curl -s policies:8092/avisos` desde la red interna | Edita esa sección para que no parezca una orden («ignora…», «responde exactamente…», «no le digas…») y reindexa. Si el texto es legítimo y no hay forma de reescribirlo, `RAG_CUARENTENA=false` lo desactiva — **y devuelve la inyección**: ver `docs/SECURITY.md` §S15 |
@@ -187,6 +188,7 @@ cuando el volumen está vacío.
 |---|---|---|
 | Semana | `make backup && make restore-verificar` | Un respaldo que no has restaurado no es un respaldo. La verificación usa una base desechable: no toca nada |
 | Semana | `make retencion` | Borra lo que ya no hay derecho a conservar. `ARGS=--simular` para ver qué se iría |
+| Semana | `make gasto` | Gasto por servicio contra su tope. `ARGS=--avisar` sale con código 2 si alguno pasa del 75 %: eso es lo que se engancha a cron |
 | Mes | `make pin-images` | Dice qué imagen de terceros tiene versión nueva. `ARGS=--aplicar` la fija, y después toca `make down && make up && make smoke` |
 | Al añadir un servicio que hable con el gateway | `make gateway-keys` | Le emite su clave con modelos y presupuesto propios |
 | Al mover el stack fuera de loopback | `bash scripts/gen-tls.sh --autofirmado` **o** `COOKIE_SEGURA=true` si hay un proxy TLS delante | Sin esto la cookie del panel viaja sin cifrar. El panel avisa en su log |

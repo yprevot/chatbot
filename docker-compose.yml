@@ -203,6 +203,7 @@ services:
       CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS}
       # S-g: limite por conversacion, ademas del de nginx por IP.
       CHAT_RATE_SESSION: ${CHAT_RATE_SESSION:-30/5m}
+      GASTO_UMBRAL_PCT: ${GASTO_UMBRAL_PCT:-75}
       REDIS_HOST: ${REDIS_HOST}
       REDIS_PORT: ${REDIS_PORT}
       REDIS_PASSWORD: ${REDIS_PASSWORD}
