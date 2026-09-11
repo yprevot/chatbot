@@ -229,9 +229,18 @@ Los campos del contrato (respuesta_sugerida, nota, confirmar, ui) sí son míos.
 """
 
 
-# Cualquier marca, con o sin cierre. Sirve para dos cosas: limpiar las que vengan
-# DENTRO de un documento, y borrar las que el modelo copie en su respuesta.
+# Cualquier marca suelta, con o sin cierre. Limpia las que vengan DENTRO de un
+# documento y las que el modelo deje sueltas en su respuesta.
 _MARCA = re.compile(r"\[/?DATOS-[0-9a-zA-Z]*\]\s*")
+
+# La valla ENTERA con su contenido. Cuando el modelo copia el bloque de datos en
+# su respuesta —pasa— hay que quitar el bloque completo, no solo las marcas.
+#
+# Borrar solo las marcas era peor que no hacer nada: dejaba el JSON de la
+# herramienta pegado al principio de la respuesta, sin nada que delatara que era
+# basura, y el usuario veia un volcado crudo antes del texto. Un fallo visible
+# es mejor que uno disfrazado de respuesta.
+_BLOQUE = re.compile(r"\[DATOS-[0-9a-zA-Z]*\].*?\[/DATOS-[0-9a-zA-Z]*\]\s*", re.S)
 
 
 def envolver_datos(contenido: str, marca: str) -> str:
@@ -875,8 +884,13 @@ async def chat(request: Request):
     # lo unico determinista de toda esta mitigacion: el resto es prompt, y el
     # prompt no garantiza nada.
     if "[DATOS-" in reply or "[/DATOS-" in reply:
-        log.warning("el modelo copió la marca de datos en la respuesta (sesion %s)",
+        log.warning("el modelo copió la valla de datos en la respuesta (sesion %s)",
                     session_id)
+        # Primero el bloque completo (marcas + contenido), y solo despues las
+        # marcas sueltas que hayan quedado sin pareja. Al reves, el paso de las
+        # marcas destruiria los delimitadores que el primero necesita para saber
+        # donde acaba el bloque.
+        reply = _BLOQUE.sub("", reply)
         reply = _MARCA.sub("", reply).strip()
         if not reply:
             reply = ("Perdona, se me ha cruzado la respuesta. ¿Puedes repetirme "

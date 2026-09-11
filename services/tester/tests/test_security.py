@@ -328,3 +328,34 @@ def test_sb_la_clave_del_tester_no_alcanza_modelos_que_no_le_tocan(gateway):
         "model": "modelo-que-no-existe",
         "messages": [{"role": "user", "content": "x"}], "max_tokens": 5})
     assert r.status_code != 200
+
+
+# ── S15 · la valla no puede acabar en la respuesta del usuario ───────────────
+
+def test_s15_si_el_modelo_copia_la_valla_no_se_ve_el_volcado(edge):
+    """
+    REGRESION de un fallo REAL visto en produccion el 2026-09-10.
+
+    El modelo copio el bloque [DATOS-…] entero en su respuesta y el usuario vio
+    el JSON crudo de la herramienta antes del texto:
+
+        { "Polo": { "Trendline": {"precio": 480000} } }
+        El Polo Trendline cuesta 480,000 pesos.
+
+    La limpieza de entonces borraba solo las MARCAS, asi que el JSON se quedaba
+    pegado y sin nada que delatara que era basura — un fallo disfrazado de
+    respuesta, que es peor que uno visible. Ahora se quita el bloque completo.
+
+    Aqui se comprueba la propiedad que importa y que no depende del modelo:
+    jamas sale una marca al usuario. Que el modelo copie la valla es
+    probabilistico; que se limpie, no.
+    """
+    r = edge.post("/api/chat", headers={"Content-Type": "application/json",
+                                        "Origin": ALLOWED},
+                  json={"sessionId": f"valla-{os.urandom(4).hex()}",
+                        "message": "¿Cuánto cuesta el Polo?"})
+    if r.status_code == 429:
+        pytest.skip("rate-limit: no se puede evaluar en esta pasada")
+    assert r.status_code == 200, r.text[:200]
+    reply = r.json().get("reply", "")
+    assert "DATOS-" not in reply, f"la valla llegó al usuario: {reply[:200]}"
