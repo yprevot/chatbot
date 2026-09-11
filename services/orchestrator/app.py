@@ -310,6 +310,46 @@ ACCIONES_DIRECTAS = {
 }
 
 
+# ── C-f · intencion mixta: pedir cita Y mencionar un coche ─────────────────
+# ACCIONES_DIRECTAS era un diccionario de coincidencia EXACTA con una entrada.
+# "quiero agendar una cita" se resolvia sola; "quiero agendar una cita para ver
+# el Tiguan" —la misma intencion con cuatro palabras mas— caia al modelo, que
+# se ponia a narrar y pedia nombre y telefono sin haber consultado la agenda.
+#
+# Medido el 2026-09-11 con el prompt real: 0 aciertos de 5, con 2, 4, 6, 8, 12 y
+# 16 herramientas. No era la curva de herramientas: era esto.
+#
+# Se resuelve en el SERVIDOR y no pidiendoselo mejor al prompt, que es la regla
+# de la casa: la regla 4 ya se lo pedia explicitamente y no bastaba.
+_PIDE_CITA = re.compile(
+    r"\b(agendar|agenda|agendame|reservar|reserva|apartar|programar|concertar|"
+    r"sacar|pedir|hacer|tener|dar)\b[^.?!]{0,25}\b(cita|turno|visita)\b"
+    r"|\b(cita|turno)\b[^.?!]{0,20}\b(para|con)\b[^.?!]{0,25}\b(ver|probar|conocer|visitar)\b"
+    r"|\bquiero\b[^.?!]{0,15}\b(cita|visitarlos|ir a verlo|verlo en persona)\b"
+    r"|\b(me gustaria|quisiera|podria|puedo|necesito)\b[^.?!]{0,20}\b(cita|verlo|probarlo)\b")
+
+# ...salvo que pregunte POR la cita en vez de pedirla. "¿Que necesito para
+# agendar una cita?" quiere una explicacion, y abrirle la agenda de golpe es
+# tan brusco como no abrirsela cuando la pide.
+_PREGUNTA_POR_LA_CITA = re.compile(
+    r"\b(que|cuanto|como|cual|donde|quien)\b[^.?!]{0,30}\b(necesito|hace falta|cuesta|"
+    r"vale|tarda|requisito|documento|papel|funciona|sirve)\b")
+
+
+def _sin_tildes(s: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s.lower().strip())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def pide_cita(mensaje: str) -> bool:
+    """¿Esta pidiendo una cita, aunque la envuelva en otra cosa?"""
+    n = _sin_tildes(mensaje)
+    if _PREGUNTA_POR_LA_CITA.search(n):
+        return False
+    return bool(_PIDE_CITA.search(n))
+
+
 # Alfabeto sin caracteres ambiguos: estos codigos se dictan por telefono.
 _ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 # Un correo escrito en texto libre es inequivoco, asi que se extrae en el servidor
@@ -695,6 +735,10 @@ async def chat(request: Request):
     # oportunidad de equivocarse — y se equivocaba: al pulsar "Agendar una cita"
     # repetia la respuesta de inventario en vez de consultar la agenda.
     forzada = ACCIONES_DIRECTAS.get(message.strip().lower())
+    # C-f: si no coincide con un boton, mirar si la frase pide cita igualmente.
+    if not forzada and pide_cita(message):
+        forzada = "consultar_disponibilidad"
+        log.info("intención de cita detectada en texto libre (sesion %s)", session_id)
 
     payload = {
         "model": CHAT_MODEL,

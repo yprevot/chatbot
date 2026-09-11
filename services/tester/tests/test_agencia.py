@@ -22,6 +22,7 @@ pytestmark = pytest.mark.agencia
 CAT = os.getenv("CATALOGO_URL", "http://catalogo:8090")
 CITAS = os.getenv("APPOINTMENTS_URL", "http://appointments:8091")
 POL = os.getenv("POLICIES_URL", "http://policies:8092")
+ALLOWED = os.getenv("ALLOWED_ORIGIN", "http://localhost:8011")
 
 
 def _get(url, **params):
@@ -423,3 +424,61 @@ def test_cada_dominio_solo_ve_su_base():
     # El tester no tiene credenciales de la agencia: comprobarlo es, en sí, la prueba.
     with pytest.raises(Exception):
         psycopg.connect("postgresql://inv:mala@agencia-db:5432/citas", connect_timeout=5)
+
+
+# ── C-f · intención mixta: pedir cita Y mencionar un coche ───────────────────
+# Estas NO son `slow`: el atajo se resuelve en el servidor y no pasa por el
+# modelo, asi que son deterministas. Ese es justo el punto de haberlo arreglado
+# en el servidor y no en el prompt.
+
+@citas
+@pytest.mark.parametrize("mensaje", [
+    "Quiero agendar una cita para ver el Tiguan",
+    "quiero agendar una cita para ver un coche",
+    "me gustaría agendar una cita",
+    "¿puedo agendar una cita?",
+    "Quisiera reservar una visita",
+    "necesito una cita para verlo",
+])
+def test_cf_pedir_cita_abre_la_agenda_aunque_venga_envuelto(mensaje, edge, session_id):
+    """
+    ACCIONES_DIRECTAS era coincidencia EXACTA con UNA entrada: "quiero agendar
+    una cita" se resolvia sola y "quiero agendar una cita para ver el Tiguan"
+    —la misma intencion con cuatro palabras mas— caia al modelo, que se ponia a
+    narrar y pedia nombre y telefono sin haber mirado la agenda.
+
+    Medido: 0 aciertos de 5 con 2, 4, 6, 8, 12 y 16 herramientas. No era la
+    curva de herramientas (C-d); era esto.
+    """
+    r = edge.post("/api/chat",
+                  headers={"Content-Type": "application/json", "Origin": ALLOWED},
+                  json={"sessionId": session_id, "message": mensaje})
+    if r.status_code == 429:
+        pytest.skip("rate-limit")
+    assert r.status_code == 200, r.text[:200]
+    ui = r.json().get("ui") or {}
+    assert ui.get("type") == "slots", (
+        f"'{mensaje}' no abrió la agenda; respondió: {r.json().get('reply', '')[:120]}")
+    assert ui.get("opciones"), "la agenda se abrió sin horarios"
+
+
+@citas
+@pytest.mark.parametrize("mensaje", [
+    "¿qué necesito para agendar una cita?",
+    "¿cuánto cuesta una cita?",
+    "¿qué documentos hace falta llevar a la cita?",
+])
+def test_cf_preguntar_por_la_cita_no_abre_la_agenda(mensaje, edge, session_id):
+    """
+    La otra mitad, y la que un detector goloso se salta: quien PREGUNTA por el
+    procedimiento quiere una explicación. Abrirle la agenda de golpe es tan
+    brusco como no abrírsela a quien sí la pide.
+    """
+    r = edge.post("/api/chat",
+                  headers={"Content-Type": "application/json", "Origin": ALLOWED},
+                  json={"sessionId": session_id, "message": mensaje})
+    if r.status_code == 429:
+        pytest.skip("rate-limit")
+    assert r.status_code == 200, r.text[:200]
+    ui = r.json().get("ui") or {}
+    assert ui.get("type") != "slots", f"'{mensaje}' abrió la agenda sin que se pidiera"
