@@ -1,0 +1,8 @@
+pytest==8.3.4
+pytest-timeout==2.3.1
+pytest-playwright==0.6.2
+# CLAVADO a la version de la imagen base (v1.49.0-noble). Si difiere, pip
+# instala otra playwright y sus navegadores NO son los que la imagen trae
+# preinstalados: todas las pruebas mueren con "Executable doesn't exist".
+# Al subir la imagen base hay que subir esta linea a la vez.
+playwright==1.49.0

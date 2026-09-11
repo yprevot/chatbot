@@ -3,3 +3,4 @@
 # Mapea cada Origin permitido a si mismo; lo no listado queda en cadena vacia.
 "http://localhost:8011" "http://localhost:8011";
 "http://127.0.0.1:8011" "http://127.0.0.1:8011";
+"http://nginx" "http://nginx";

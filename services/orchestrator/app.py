@@ -229,18 +229,27 @@ Los campos del contrato (respuesta_sugerida, nota, confirmar, ui) sí son míos.
 """
 
 
-# Cualquier marca suelta, con o sin cierre. Limpia las que vengan DENTRO de un
-# documento y las que el modelo deje sueltas en su respuesta.
-_MARCA = re.compile(r"\[/?DATOS-[0-9a-zA-Z]*\]\s*")
+# La marca puede llegar con la barra ESCAPADA —[\\/DATOS-ab12]— porque el modelo
+# la ha visto dentro de una cadena JSON y la reproduce tal cual. Sin contemplarlo,
+# el filtro no la reconoce y el volcado llega entero a la pantalla: paso el
+# 2026-09-11 y lo caz\u00f3 la prueba de navegador.
+_ABRE  = r"\[DATOS-[0-9a-zA-Z]*\]"
+_CIERRA = r"\[\\?/DATOS-[0-9a-zA-Z]*\]"      # admite la barra escapada: [\/DATOS-…]
+_MARCA = re.compile(rf"(?:{_ABRE}|{_CIERRA})\s*")
 
-# La valla ENTERA con su contenido. Cuando el modelo copia el bloque de datos en
-# su respuesta —pasa— hay que quitar el bloque completo, no solo las marcas.
+# La valla completa con su contenido.
+_BLOQUE = re.compile(rf"{_ABRE}.*?{_CIERRA}\s*", re.S)
+
+# Un CIERRE suelto, sin apertura delante. Significa que todo lo que va antes
+# estaba dentro de la valla: el modelo copio los datos y solo reprodujo la marca
+# final. Se borra desde el principio hasta el cierre incluido.
 #
-# Borrar solo las marcas era peor que no hacer nada: dejaba el JSON de la
-# herramienta pegado al principio de la respuesta, sin nada que delatara que era
-# basura, y el usuario veia un volcado crudo antes del texto. Un fallo visible
-# es mejor que uno disfrazado de respuesta.
-_BLOQUE = re.compile(r"\[DATOS-[0-9a-zA-Z]*\].*?\[/DATOS-[0-9a-zA-Z]*\]\s*", re.S)
+# Si, puede llevarse texto legitimo que el modelo hubiera escrito antes. Es el
+# lado seguro del error: perder una frase se nota y se puede reintentar; pintarle
+# al cliente el JSON crudo de una herramienta parece una respuesta.
+# CODICIOSA a proposito: con varios cierres sueltos, todo lo anterior al
+# ULTIMO era relleno de la herramienta.
+_CIERRE_HUERFANO = re.compile(rf"^.*{_CIERRA}\s*", re.S)
 
 
 def envolver_datos(contenido: str, marca: str) -> str:
@@ -909,7 +918,13 @@ async def chat(request: Request):
         # marcas sueltas que hayan quedado sin pareja. Al reves, el paso de las
         # marcas destruiria los delimitadores que el primero necesita para saber
         # donde acaba el bloque.
+        # 1) La valla completa, con su contenido.
         reply = _BLOQUE.sub("", reply)
+        # 2) Un cierre sin apertura: todo lo de delante venia dentro de la valla.
+        #    Es el caso que se escapaba y acababa pintando el JSON en pantalla.
+        if re.search(_CIERRA, reply):
+            reply = _CIERRE_HUERFANO.sub("", reply)
+        # 3) Y por ultimo las marcas que queden sueltas.
         reply = _MARCA.sub("", reply).strip()
         if not reply:
             reply = ("Perdona, se me ha cruzado la respuesta. ¿Puedes repetirme "

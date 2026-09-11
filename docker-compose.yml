@@ -534,6 +534,33 @@ services:
         limits:
           memory: 512m
 
+  # Pruebas del widget EN UN NAVEGADOR REAL (C-b). Perfil propio, no "test":
+  # la imagen pesa ~2 GB con Chromium dentro y el resto de la bateria no tiene
+  # por que arrastrarla. Se pide con `make test-widget`.
+  browser:
+    build:
+      context: ./services/browser
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-browser:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-browser
+    profiles: ["browser"]
+    restart: "no"
+    logging: *default-logging
+    networks: [chatnet]
+    # Chromium necesita mas /dev/shm del que da Docker por defecto (64 MB) o se
+    # cae con "Target closed" a mitad de una prueba, que parece un fallo del
+    # widget y no lo es.
+    shm_size: 1gb
+    environment:
+      DEMO_URL: http://nginx:80
+      TZ: ${TZ}
+    depends_on:
+      nginx:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
   # ─────────────────────────────────────────────────────────────────────────
   # Observabilidad (Fase 12)
   # ─────────────────────────────────────────────────────────────────────────

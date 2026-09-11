@@ -9,7 +9,7 @@ COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker
 .PHONY: help preflight up up-ollama down down-hard restart logs ps pull-models \
         switch-local switch-cloud smoke bootstrap backup restore \
         migrate chats chat errors trace logs-ui test test-fast test-security \
-        test-db gateway-keys pin-images retencion restore-verificar \
+        test-db test-widget gateway-keys pin-images retencion restore-verificar \
         agencia-up agencia-down agencia-seed ingest-politicas panel \
         widget-build config clean
 
@@ -117,6 +117,10 @@ test-db: ## Prepara la agenda de PRUEBAS (base y rol aparte de la real)
 test: test-db ## Bateria completa de pruebas en contenedor (ARGS="-m security" para filtrar)
 	@COMPOSE_PROFILES=$$(sed -n 's/^COMPOSE_PROFILES=//p' .env | head -1),test \
 	 docker compose --env-file .env run --rm --build tester $(ARGS)
+
+test-widget: ## Pruebas del widget en un navegador real (descarga ~2 GB la 1a vez)
+	@COMPOSE_PROFILES=$$(sed -n 's/^COMPOSE_PROFILES=//p' .env | head -1),browser \
+	 docker compose --env-file .env run --rm --build browser $(ARGS)
 
 test-fast: ## Solo las pruebas que no invocan al modelo
 	@$(MAKE) test ARGS='-m "not slow"'

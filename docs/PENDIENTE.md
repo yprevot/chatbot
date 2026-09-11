@@ -208,7 +208,7 @@ necesitas. Ahora se espera a una consulta real y a que se mantenga.
 | # | Qué | Detalle |
 |---|---|---|
 | C-a | **Sin CI** | Las 149 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
-| C-b | **El widget no se prueba en navegador** | Playwright solo cubre el panel. Del widget no se prueban Shadow DOM, accesibilidad, `localStorage` ni los botones de acción |
+| ~~C-b~~ | ~~**El widget no se prueba en navegador**~~ | ✅ **2026-09-11.** 18 pruebas con Playwright en Chromium real (`make test-widget`). **Corrección:** no existía *ninguna* prueba de navegador, tampoco del panel — la nota decía que Playwright lo cubría y no había Playwright en el repositorio. Cubren aislamiento del Shadow DOM (con CSS agresivo inyectado), accesibilidad, teclado, foco, `localStorage`, los botones de acción y el turno completo. Encontraron un fallo real a la primera: la valla `[\\/DATOS-…]` con la barra escapada se colaba a la pantalla |
 | ~~C-c~~ | ~~**El perfil `cloud` nunca se probó con una clave real**~~ | ✅ **2026-09-10.** Clave de OpenRouter puesta y verificada: el tráfico llega al proveedor (confirmado en el log de litellm, no por el campo `model`, que devuelve el alias). Corriendo hoy en `cloud` con modelos `:free` |
 | C-d | **La curva de herramientas nunca se midió** | «6 sí, 8 no» sigue siendo una observación única y confundida, no un número |
 | C-e | **Reranking del RAG** | El umbral no distingue una pregunta del dominio que no está cubierta («¿venden bicicletas eléctricas?» puntúa 0.66) |

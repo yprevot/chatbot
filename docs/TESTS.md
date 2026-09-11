@@ -1,6 +1,6 @@
 # Banco de pruebas
 
-144 pruebas en un contenedor que **solo se levanta cuando se pide**. Corren contra el
+154 pruebas en un contenedor que **solo se levanta cuando se pide**. Corren contra el
 stack real —modelo incluido—, no contra dobles: lo que se quiere saber es si el sistema
 funciona, no si los mocks concuerdan.
 
@@ -8,7 +8,8 @@ Lo que escribe de verdad —la agenda— lo hace contra **su propia base**: ver
 «El aislamiento de la agenda» más abajo.
 
 ```bash
-make test              # todo (~40 s)
+make test              # todo (~60 s)
+make test-widget       # el widget en un navegador real (Chromium; ~2 GB la 1ª vez)
 make test ARGS="-m agencia"   # solo inventario, citas y políticas
 make test-fast         # sin las que invocan al modelo (~15 s)
 make test-security     # solo las regresiones de docs/SECURITY.md
@@ -44,7 +45,7 @@ No se solapan, se complementan:
 | Dónde | En el host | En un contenedor de la red interna |
 | Para qué | ¿Está el stack en pie? | ¿Se comporta bien, incluidos los bordes? |
 | Cuándo | Tras `bootstrap`, tras cada cambio de perfil | Antes de dar un cambio por bueno |
-| Alcance | 17 comprobaciones del camino feliz | 144 pruebas, con casos límite, dominio y seguridad |
+| Alcance | 17 comprobaciones del camino feliz | 154 pruebas, con casos límite, dominio y seguridad |
 
 `smoke-test.sh` sigue siendo el que usa `bootstrap.sh`, porque no necesita construir
 nada y responde en 40 segundos desde cero.
@@ -208,9 +209,13 @@ prueba sabía cuál estaba detrás. Desde la Fase 17 solo queda el servicio prop
 
 Con honestidad, para que nadie se confíe:
 
-- **Nada de navegador.** No se prueba el widget en un DOM real: ni el Shadow DOM, ni la
-  accesibilidad, ni el `localStorage`, ni el comportamiento con la CSP de un sitio
-  anfitrión. Haría falta Playwright.
+- ~~**Nada de navegador.**~~ Desde el 2026-09-11 hay 18 pruebas con Playwright sobre
+  Chromium real (`make test-widget`, servicio `browser`, perfil propio porque la imagen
+  pesa ~2 GB). Cubren Shadow DOM, accesibilidad, teclado, `localStorage` y los botones
+  de acción, **con la CSP del sitio puesta** — tanto, que las esperas tuvieron que
+  reescribirse con localizadores: `wait_for_function` inyecta código y la CSP lo
+  rechaza, que es exactamente lo que debe hacer.
+  Lo que sigue sin probarse en navegador es el **panel de administración**.
 - **Streaming SSE.** No está activo en ningún orquestador (Fase 8).
 - **El escenario `cloud`.** No hay API key en este `.env`; solo se verifica que el
   mecanismo de cambio funciona.
