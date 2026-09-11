@@ -347,26 +347,57 @@ def test_una_pregunta_de_otro_mundo_devuelve_vacio(pregunta):
     assert "no" in d.get("nota", "").lower()
 
 
+# slow: el reranking (C-e) llama al modelo, asi que estas dependen de su
+# juicio y NO son deterministas. Fuera de `make test-fast` y fuera del CI,
+# donde el modelo es de 0,5B y su criterio no valdria nada.
+@pytest.mark.slow
 @politicas
 @pytest.mark.parametrize("pregunta", [
     "¿venden bicicletas eléctricas?",
     "¿tienen seguro de vida para mascotas?",
+    "¿tienen motos?",
 ])
-def test_lo_del_dominio_pero_no_cubierto_es_el_limite_conocido(pregunta):
+def test_lo_que_suena_al_dominio_pero_no_esta_cubierto_se_rechaza(pregunta):
     """
-    LÍMITE MEDIDO, no aspiración: una pregunta que *suena* a agencia de coches pero
-    no está en las políticas puede pasar el umbral. "¿venden bicicletas eléctricas?"
-    puntúa 0.66 contra la garantía — por encima de una pregunta legítima sobre
-    garantía en algunas ejecuciones.
+    Era el LIMITE CONOCIDO del umbral, y desde el 2026-09-11 ya no lo es (C-e).
 
-    Un umbral de similitud NO es un detector fiable de "no lo sé". Aquí solo se
-    comprueba que, si pasa, al menos viene con su fuente para que el modelo pueda
-    ver que no responde a lo preguntado; la segunda red es la instrucción del
-    prompt, verificada end-to-end. La tercera —reranking— está pendiente.
+    «¿venden bicicletas eléctricas?» puntuaba 0,664 y pasaba el umbral de 0,65,
+    asi que el bot recibia fragmentos de la garantia que no respondian nada. Un
+    umbral de similitud no sabe decir «no lo se»: solo sabe decir «se parece».
+
+    Ahora hay dos etapas — el embedding recoge ancho y un juez decide si el
+    fragmento responde de verdad— y estas tres se rechazan.
     """
     d = _post(f"{POL}/buscar", {"pregunta": pregunta})
-    for f in d.get("fragmentos", []):
-        assert f["fuente"] and f["texto"], "un fragmento sin fuente es inservible"
+    assert d["fragmentos"] == [], (
+        f"'{pregunta}' no está en el corpus y aun así devolvió "
+        f"{len(d['fragmentos'])} fragmentos")
+
+
+# slow: el reranking (C-e) llama al modelo, asi que estas dependen de su
+# juicio y NO son deterministas. Fuera de `make test-fast` y fuera del CI,
+# donde el modelo es de 0,5B y su criterio no valdria nada.
+@pytest.mark.slow
+@politicas
+@pytest.mark.parametrize("pregunta", [
+    "¿cuánto hay que dar de entrada?",      # enganche, dicho de otra forma
+    "¿cuándo me llega el coche?",           # plazo de entrega
+    "¿qué pasa si se rompe el motor?",      # garantía
+    "¿cubre el granizo?",                   # garantía → qué no cubre
+])
+def test_una_pregunta_legitima_con_otras_palabras_si_encuentra(pregunta):
+    """
+    La otra cara de C-e, y la que mas duele en un negocio: el umbral de 0,65
+    RECHAZABA preguntas cubiertas por no compartir vocabulario con la politica.
+    «¿cuándo me llega el coche?» puntuaba 0,610 y el bot contestaba «no tengo esa
+    información» a un cliente con una pregunta perfectamente normal.
+
+    Un cliente rechazado cuesta mas que un fragmento de mas: pasa mas a menudo y
+    se lleva una venta.
+    """
+    d = _post(f"{POL}/buscar", {"pregunta": pregunta})
+    assert d["fragmentos"], (
+        f"'{pregunta}' SÍ está cubierta por el corpus y no devolvió nada")
 
 
 @politicas

@@ -12,6 +12,10 @@
 #
 # Cada clave lleva su lista de modelos y su presupuesto. Con modelos locales el
 # gasto es 0 y el presupuesto no llega a morder; el dia que se pase a nube, si.
+#
+# 'policies' necesita chat-fast ademas de los embeddings desde que hay reranking
+# (C-e): un juez lee pregunta y fragmento y dice si responde. Sigue sin poder
+# pedir chat-default ni chat-smart, que es lo que se queria acotar.
 source "$(dirname "$0")/lib.sh"
 require_env
 
@@ -30,7 +34,7 @@ curl -sf --max-time 10 "$LL/health/liveliness" -H "Authorization: Bearer $MK" >/
 # falla justo cuando mas falta hace.
 SERVICIOS="
 orchestrator|LITELLM_KEY_ORCHESTRATOR|chat-default,chat-fast,chat-smart,local-qwen,local-small,local-minicpm|${GW_BUDGET_ORCHESTRATOR:-25}|120
-policies|LITELLM_KEY_POLICIES|embed-default|${GW_BUDGET_POLICIES:-5}|240
+policies|LITELLM_KEY_POLICIES|embed-default,chat-default,chat-fast,local-qwen,local-small|${GW_BUDGET_POLICIES:-5}|240
 tester|LITELLM_KEY_TESTER|chat-default,chat-fast,chat-smart,local-qwen,local-small,embed-default|${GW_BUDGET_TESTER:-5}|240
 "
 

@@ -409,6 +409,11 @@ services:
       RAG_TOP_K: ${RAG_TOP_K}
       RAG_MIN_SCORE: ${RAG_MIN_SCORE}
       RAG_CUARENTENA: ${RAG_CUARENTENA:-true}
+      # C-e: reranking. El umbral solo no sabe decir "no lo se".
+      RAG_RERANK: ${RAG_RERANK:-true}
+      RAG_RERANK_MODEL: ${RAG_RERANK_MODEL:-chat-default}
+      RAG_MIN_SCORE_RECALL: ${RAG_MIN_SCORE_RECALL:-0.55}
+      RAG_TOP_K_RECALL: ${RAG_TOP_K_RECALL:-10}
       CORPUS_DIR: /corpus
       TZ: ${TZ}
     volumes:

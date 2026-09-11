@@ -175,6 +175,96 @@ def sospechoso(texto: str) -> list[str]:
     return [etiqueta for etiqueta, rx in PATRONES if rx.search(texto)]
 
 
+
+# ── C-e · reranking: el umbral por si solo no sabe decir "no lo se" ─────────
+# El umbral de similitud es un mal detector, y falla en LAS DOS direcciones.
+# Medido el 2026-09-11 sobre el corpus real:
+#
+#   ¿venden bicicletas electricas?        0.664  -> PASABA (no esta cubierta)
+#   ¿cuando me llega el coche?            0.610  -> se rechazaba (SI lo esta)
+#   ¿me devuelven el dinero si no gusta?  0.616  -> se rechazaba (SI lo esta)
+#   ¿que pasa si se rompe el motor?       0.624  -> se rechazaba (SI lo esta)
+#
+# Seis milesimas separaban una pregunta legitima de una que no lo era, asi que
+# no hay umbral bueno: subirlo deja fuera a clientes de verdad y bajarlo cuela
+# politicas que no responden. Y rechazar a un cliente real es mas caro que el
+# falso positivo raro, porque pasa mas a menudo y se lleva una venta.
+#
+# La salida es separar las dos preguntas que el umbral mezclaba:
+#   1. ¿Se parece?           -> el embedding, con el umbral BAJO (recall).
+#   2. ¿Responde de verdad?  -> un juez que lee pregunta y fragmento (precision).
+#
+# El juez es el modelo rapido y barato, con una sola pregunta de si o no por
+# candidato. Cuesta una llamada corta por consulta; a cambio, "no lo se" pasa a
+# significar algo.
+RERANK = os.getenv("RAG_RERANK", "true").strip().lower() == "true"
+# chat-default y no chat-fast: el 3B acierta 5 de 8 y el 7B, 7 de 8.
+# Las llamadas van en paralelo, asi que se paga una vez, no una por fragmento.
+RERANK_MODEL = os.getenv("RAG_RERANK_MODEL", "chat-default")
+# Umbral de RECALL: por debajo de esto ni se mira. Deliberadamente mas bajo que
+# el antiguo MIN_SCORE, porque ahora hay una segunda red detras.
+MIN_SCORE_RECALL = float(os.getenv("RAG_MIN_SCORE_RECALL", "0.55"))
+# Con reranking la primera etapa tira MAS ANCHO: su trabajo pasa a ser no
+# dejarse nada fuera, porque hay un juez detras que quita lo que sobra. Medido:
+# "¿cuando me llega el coche?" no aparecia entre los 5 primeros y si entre los 8.
+TOP_K_RECALL = int(os.getenv("RAG_TOP_K_RECALL", "10"))
+
+# El fragmento se le enseña CON SU SECCION. Sin ella el juez acertaba 4 de 8 —
+# tambien con el modelo grande—: el titulo "Financiamiento -> Enganche minimo" es
+# justo lo que le permite atar "dar de entrada" con "enganche". Con la seccion
+# sube a 7 de 8 (medido el 2026-09-11).
+#
+# Y NO se le pide "responde SI o NO": con esas etiquetas el modelo contestaba la
+# pregunta DEL CLIENTE en vez de la mia. A "¿cubre el granizo?" decia NO —cierto,
+# no lo cubre— y se descartaba el fragmento que si tenia la respuesta.
+_JUEZ = """Clasificador de relevancia para un buscador. NO respondas la consulta.
+
+CONSULTA DEL CLIENTE: {pregunta}
+
+DOCUMENTO ENCONTRADO
+Sección: {fuente}
+Texto: {texto}
+
+Decide si un asesor podría usar ESE documento para contestar la consulta.
+Cuenta el tema, no las palabras: «dar de entrada» es el enganche, «cuándo me
+llega» es el plazo de entrega, «si se rompe el motor» es la garantía, «devolver
+el dinero» son las devoluciones.
+
+Un documento que dice que algo NO se cubre o NO se puede hacer también responde
+la consulta: «no se aceptan devoluciones» contesta a «¿me devuelven el dinero?».
+
+Una palabra: RELEVANTE o IRRELEVANTE."""
+
+
+async def _responde_de_verdad(pregunta: str, fuente: str, texto: str) -> bool:
+    """
+    ¿Este fragmento responde a la pregunta? Falla ABIERTO.
+
+    Si el juez no contesta —modelo caido, timeout— se conserva el fragmento y se
+    deja al prompt del orquestador hacer su trabajo. Un reranker averiado no
+    puede convertir el RAG en un "no lo se" permanente: seria peor que no tenerlo.
+    """
+    try:
+        r = await http.post(
+            f"{LITELLM_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {LITELLM_KEY}",
+                     "Content-Type": "application/json"},
+            json={"model": RERANK_MODEL, "temperature": 0, "max_tokens": 4,
+                  "messages": [{"role": "user",
+                                "content": _JUEZ.format(pregunta=pregunta,
+                                                        fuente=fuente,
+                                                        texto=texto[:1500])}]},
+            timeout=20)
+        r.raise_for_status()
+        d = r.json()
+        dicho = ((d.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        # Ante cualquier respuesta rara se CONSERVA el fragmento: descartar por
+        # error deja al cliente sin respuesta, y eso es peor que darle una de mas.
+        return not dicho.strip().upper().startswith("IRRELEVANTE")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("el reranker no respondió (%s): se conserva el fragmento", exc)
+        return True
+
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
@@ -283,7 +373,7 @@ async def buscar(c: Consulta):
         return {"fragmentos": []}
 
     vec = (await embed([pregunta], "search_query"))[0]
-    k = c.k or TOP_K
+    k = c.k or (TOP_K_RECALL if RERANK else TOP_K)
     async with pool.connection() as conn:
         cur = await conn.execute(
             """SELECT documento, titulo, seccion, contenido, avisos,
@@ -311,16 +401,41 @@ async def buscar(c: Consulta):
                 limpias.append(f)
         filas = limpias
 
-    # El umbral es lo que separa "no lo se" de una politica inventada.
-    utiles = [f for f in filas if f["score"] >= MIN_SCORE]
+    # C-e · Dos etapas. Antes esto era un solo umbral haciendo de detector de
+    # "no lo se", y no sabe: dejaba pasar "¿venden bicicletas?" (0,664) y
+    # rechazaba "¿cuándo me llega el coche?" (0,610), que si esta cubierta.
+    #
+    # 1) RECALL: se recoge todo lo que se parezca minimamente.
+    candidatos = [f for f in filas if f["score"] >= (
+        MIN_SCORE_RECALL if RERANK else MIN_SCORE)]
+
+    # 2) PRECISION: un juez lee pregunta y fragmento y dice si responde.
+    descartados = []
+    if RERANK and candidatos:
+        import asyncio as _aio
+        veredictos = await _aio.gather(
+            *[_responde_de_verdad(pregunta, f"{f['titulo']} → {f['seccion']}",
+                                  f["contenido"]) for f in candidatos])
+        utiles = []
+        for f, vale in zip(candidatos, veredictos):
+            (utiles if vale else descartados).append(f)
+        if descartados:
+            log.info("reranker: %d de %d fragmentos no respondian a '%s'",
+                     len(descartados), len(candidatos), pregunta[:60])
+    else:
+        utiles = candidatos
     if not utiles:
         mejor = round(filas[0]["score"], 3) if filas else None
         return {"fragmentos": [], "mejor_score": mejor,
                 "en_cuarentena": len(en_cuarentena) or None,
+                "descartados_por_rerank": len(descartados) or None,
                 "nota": ("Ninguna política cubre esa pregunta. Dile al usuario que no "
                          "tienes esa información y que la confirme en la agencia. "
                          "NO la inventes.")}
 
+    # Aunque la red sea ancha, al modelo se le dan como mucho TOP_K: mas
+    # fragmentos no mejoran la respuesta y si diluyen el contexto.
+    utiles = utiles[:TOP_K]
     return {
         "fragmentos": [
             {"fuente": f"{f['titulo']} → {f['seccion']}", "documento": f["documento"],
@@ -328,5 +443,6 @@ async def buscar(c: Consulta):
             for f in utiles
         ],
         "en_cuarentena": len(en_cuarentena) or None,
+        "descartados_por_rerank": len(descartados) or None,
         "nota": "Responde usando SOLO estos fragmentos y menciona de qué política sale.",
     }
