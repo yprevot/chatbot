@@ -209,12 +209,14 @@ necesitas. Ahora se espera a una consulta real y a que se mantenga.
 |---|---|---|
 | C-a | **Sin CI** | Las 149 pruebas se ejecutan a mano. Nada impide subir una regresión. Depende de 1.1 |
 | C-b | **El widget no se prueba en navegador** | Playwright solo cubre el panel. Del widget no se prueban Shadow DOM, accesibilidad, `localStorage` ni los botones de acción |
-| C-c | **El perfil `cloud` nunca se probó con una clave real** | Se verificó el mecanismo, no una llamada real a un proveedor |
+| ~~C-c~~ | ~~**El perfil `cloud` nunca se probó con una clave real**~~ | ✅ **2026-09-10.** Clave de OpenRouter puesta y verificada: el tráfico llega al proveedor (confirmado en el log de litellm, no por el campo `model`, que devuelve el alias). Corriendo hoy en `cloud` con modelos `:free` |
 | C-d | **La curva de herramientas nunca se midió** | «6 sí, 8 no» sigue siendo una observación única y confundida, no un número |
 | C-e | **Reranking del RAG** | El umbral no distingue una pregunta del dominio que no está cubierta («¿venden bicicletas eléctricas?» puntúa 0.66) |
 | C-f | **Intención mixta** | «Agendar cita **para ver el Tiguan**» a veces hace que el modelo narre en vez de llamar |
-| C-g | **Nadie mira el gasto** | LiteLLM lo registra; no hay alerta antes de agotar un presupuesto, solo después |
-| C-h | **Sin política de actualización de imágenes** | Nada dice cuándo ni cómo se sube de versión Postgres, nginx o LiteLLM |
+| C-i | **El tier gratuito de OpenRouter es capacidad compartida** | Apareció al migrar: `gemma-4-*:free` daba 429 permanente y cuatro modelos más devolvían vacío o razonamiento crudo. Lo que funciona hoy puede no funcionar mañana, y el chat lo nota entero. No hay aviso ni repliegue automático a local |
+| C-j | **Decisión pendiente: privacidad del tier gratuito** | «Gratis» en OpenRouter suele exigir permitir el uso de los prompts para entrenamiento, y por aquí pasan conversaciones de clientes con correos y teléfonos. No es una tarea de código: es una decisión del dueño, y bloquea usar la nube con tráfico real |
+| C-g | **Nadie mira el gasto** | LiteLLM lo registra y desde S-b cada servicio tiene su tope, pero no hay alerta antes de agotarlo, solo después. Hoy el gasto es 0 —modelos `:free`— así que no duele; duele el día que se pase a modelos de pago |
+| ~~C-h~~ | ~~**Sin política de actualización de imágenes**~~ | ✅ **2026-09-10.** Van por digest y `make pin-images` dice cuál tiene versión nueva; `--aplicar` la fija. Cadencia en `docs/RUNBOOK.md` §4 |
 
 ---
 
