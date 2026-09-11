@@ -535,6 +535,25 @@ async def _comprueba_cadena() -> tuple[int, dict[str, Any]]:
 
     detalle["postgres"], detalle["gateway"] = await asyncio.gather(db(), gateway())
     sano = all(v == "ok" for v in detalle.values())
+
+    # C-i: cuantas veces ha contestado el modelo de repliegue en los ultimos 15
+    # minutos. NO baja el estado a 503 a proposito: el chat esta respondiendo, y
+    # sacarlo de un balanceador seria peor que el problema. Pero quien mire la
+    # sonda tiene que poder ver que lleva un rato contestando el plan B.
+    if sano and pool is not None:
+        try:
+            async with pool.connection() as conn:
+                cur = await conn.execute(
+                    """SELECT count(*) FROM chat_errors
+                       WHERE stage = 'fallback'
+                         AND created_at > now() - interval '15 minutes'""")
+                fila = await cur.fetchone()
+                n = (fila[0] if not isinstance(fila, dict) else list(fila.values())[0]) or 0
+                if n:
+                    detalle["repliegues_15min"] = n
+        except Exception:  # noqa: BLE001 — la sonda nunca puede tumbar la peticion
+            pass
+
     return (200 if sano else 503), {"status": "ok" if sano else "degradado", **detalle}
 
 
@@ -909,6 +928,22 @@ async def chat(request: Request):
     usage = data.get("usage") or {}
     # El modelo REAL que contesto, no el que se pidio: es lo que delata un fallback.
     model_used = data.get("model") or CHAT_MODEL
+
+    # ── C-i · un repliegue silencioso no es un repliegue, es una averia oculta ──
+    # LiteLLM devuelve el ALIAS cuando responde el modelo pedido, y el id REAL
+    # cuando ha tenido que replegarse. Esa diferencia es toda la señal que hay.
+    #
+    # Sin esto el chat sigue contestando —peor, y quiza en otro idioma o sin
+    # saber usar herramientas— y nadie se entera hasta que lo nota un cliente.
+    # Pasa de verdad: el 2026-09-11 la clave de OpenRouter dejo de ser valida de
+    # un dia para otro y el stack siguio respondiendo como si nada.
+    if model_used != CHAT_MODEL:
+        log.warning("REPLIEGUE: se pidio %s y contesto %s (sesion %s)",
+                    CHAT_MODEL, model_used, session_id)
+        await log_error("fallback", 200,
+                        f"el gateway se replegó de {CHAT_MODEL} a {model_used}",
+                        session_id, request_id,
+                        {"pedido": CHAT_MODEL, "respondio": model_used})
 
     # ── Guardar turno" ─────────────────────────────────────────────────
     # meta va en los DOS roles para poder correlacionar por request_id (Fase 12);

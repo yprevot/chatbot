@@ -92,9 +92,18 @@ litellm_settings:
     ttl: 300
     # Solo cachea completions; sin esto se cachearia tambien lo que no conviene
     supported_call_types: ["acompletion", "completion"]
+  # C-i · Si el proveedor falla, contesta el modelo local en vez de devolver un
+  # error al visitante. Cubre LOS TRES alias: 'chat-fast' se quedo fuera hasta el
+  # 2026-09-11 y reventaba con "No fallback model group found" — el unico que no
+  # tenia red era justo el que mas se usa para tareas cortas.
+  #
+  # OJO: repliegue silencioso = el chat sigue respondiendo, peor, y nadie se
+  # entera. El orquestador lo detecta comparando el modelo devuelto con el
+  # pedido, lo anota en chat_errors y lo publica en /readyz.
   fallbacks:
     - chat-default: ["local-qwen"]
     - chat-smart: ["local-qwen"]
+    - chat-fast: ["local-small", "local-qwen"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
