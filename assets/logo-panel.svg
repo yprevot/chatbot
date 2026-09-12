@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img"
+     aria-label="Panel de administración">
+  <title>Panel de administración</title>
+  <!--
+    Marca del proyecto. Un globo de diálogo con dos líneas en NEGATIVO.
+
+    Decisiones, que a 16 px casi todas son de legibilidad:
+      · viewBox de 32 para que los bordes caigan en píxel entero al escalar a
+        16 y a 32, que es donde vive un favicon.
+      · Las líneas van en negativo (recortadas del relleno) y no dibujadas
+        encima: a 16 px un trazo claro sobre color se empasta, y un hueco no.
+      · La cola es angulosa y el cuerpo redondo. Esa tensión es lo que hace que
+        se distinga de los cientos de globos de diálogo genéricos.
+      · El color se adapta a claro/oscuro de macOS. Safari y Chrome respetan
+        prefers-color-scheme dentro de un favicon SVG, así que en la barra de
+        pestañas oscura no queda un borrón apagado.
+  -->
+  <style>
+    .cuerpo { fill: #0D6B5C; }
+    @media (prefers-color-scheme: dark) { .cuerpo { fill: #5FC7B1; } }
+  </style>
+  <path class="cuerpo" fill-rule="evenodd" d="
+    M9 3h14a6 6 0 0 1 6 6v8a6 6 0 0 1-6 6h-8.7L7 29.4V23H9a6 6 0 0 1-6-6V9a6 6 0 0 1 6-6z
+    M10 11h12v2.6H10z
+    M10 16h7.5v2.6H10z" />
+</svg>

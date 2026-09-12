@@ -10,7 +10,7 @@ COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker
         switch-local switch-cloud smoke bootstrap backup restore \
         migrate chats chat errors trace logs-ui test test-fast test-security \
         test-db test-widget gateway-keys pin-images retencion restore-verificar \
-        medir-herramientas gasto \
+        medir-herramientas gasto iconos \
         agencia-up agencia-down agencia-seed ingest-politicas panel \
         widget-build config clean
 
@@ -104,6 +104,9 @@ restore-verificar: ## Comprueba que el ultimo respaldo SE RESTAURA (base desecha
 
 retencion: ## Borra los datos que superan el plazo de .env (ARGS=--simular)
 	@bash scripts/retencion.sh $(ARGS)
+
+iconos: ## Regenera los PNG del logo desde el SVG (ARGS=--instalar los copia)
+	@bash scripts/gen-iconos.sh $(ARGS)
 
 gasto: ## Gasto por servicio contra su presupuesto (ARGS=--avisar sale con error)
 	@bash scripts/gasto.sh $(ARGS)

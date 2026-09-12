@@ -6,7 +6,15 @@
 <title>Nébula Consultores — sitio de prueba</title>
 <meta name="description" content="Página de prueba para el widget de chat embebible.">
 <link rel="stylesheet" href="/styles.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>">
+<!-- El SVG lo usan los navegadores modernos y se adapta a claro/oscuro de macOS.
+     El PNG de 180 es para "Añadir al Dock" de Safari: sin él, macOS pone una
+     captura de la página y a ese tamaño no se distingue de nada. -->
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<!-- Con manifiesto, "Añadir al Dock" pone el nombre corto y no el <title>. -->
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#2563EB">
 </head>
 <body>
 

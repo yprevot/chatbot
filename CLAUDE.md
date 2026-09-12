@@ -64,7 +64,15 @@ make gasto              # gasto vs presupuesto    make retencion
 make gateway-keys       # claves por servicio     make pin-images
 ```
 
-`make help` lista los 42 objetivos.
+`make help` lista los objetivos.
+
+**Identidad visual.** El logo vive en `assets/logo.svg` (azul, público) y
+`assets/logo-panel.svg` (verde, panel). Mismo dibujo, distinto color: a 16 px en
+la barra de pestañas de macOS lo único que se distingue es el color, y hay que
+saber de un vistazo cuál es el panel. Los PNG se generan con `make iconos`
+—rasteriza con el Chromium del servicio `browser`, sin dependencias nuevas— y
+`ARGS=--instalar` los copia a los dos servicios. **No edites los PNG a mano:** se
+regeneran y se pierde el cambio.
 
 ---
 

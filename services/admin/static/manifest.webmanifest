@@ -1,0 +1,14 @@
+{
+  "name": "Panel — Agencia",
+  "short_name": "Panel",
+  "description": "Administración del chatbot: inventario, citas y políticas.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0D6B5C",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/logo.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
