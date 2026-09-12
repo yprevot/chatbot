@@ -348,6 +348,48 @@ services:
         limits:
           memory: 384m
 
+  # Catalogo para el BANCO DE PRUEBAS, con el vertical de BARBERIA cargado.
+  #
+  # Misma imagen y mismo codigo que el real; lo unico que cambia es la base y el
+  # vocabulario. Ese es exactamente el experimento: el plan afirma que el modelo
+  # es generico (Fases 19-22) y nunca se habia comprobado fuera de los coches.
+  # Si hiciera falta tocar Python para servir una barberia, la afirmacion seria
+  # falsa y esto lo enseñaria.
+  catalogo-test:
+    build:
+      context: ./services/catalogo
+    image: ${COMPOSE_PROJECT_NAME:-chatbot}-catalogo:local
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-catalogo-test
+    profiles: ["test"]
+    restart: "no"
+    <<: *hardening
+    logging: *default-logging
+    networks: [chatnet]
+    environment:
+      DATABASE_URL: postgresql://${CAT_TEST_DB_USER}:${CAT_TEST_DB_PASSWORD}@agencia-db:5432/${CAT_TEST_DB_NAME}
+      # El vocabulario de una barberia. Si el servicio necesitara algo mas que
+      # estas cuatro palabras para hablar de servicios en vez de coches, la
+      # promesa de genericidad no se sostendria.
+      VOC_ITEM: servicio
+      VOC_ITEMS: servicios
+      VOC_CATEGORIA: tipo de servicio
+      VOC_NOMBRE: servicio
+      OCULTAR_CONTEO: "false"
+      TZ: ${TZ}
+    depends_on:
+      agencia-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=5).status==200 else sys.exit(1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
   # Citas para el BANCO DE PRUEBAS. Misma imagen, base distinta.
   #
   # Las pruebas de la agenda tienen que agendar de verdad —el anti doble-booking
@@ -521,6 +563,8 @@ services:
       # NO es ${APPOINTMENTS_URL}: las pruebas de la agenda agendan de verdad y
       # tienen que hacerlo contra su propia base. Ver appointments-test.
       APPOINTMENTS_URL: http://appointments-test:8091
+      # Catalogo de pruebas con el vertical de barberia (ver test_vertical.py).
+      CATALOGO_TEST_URL: http://catalogo-test:8090
       POLICIES_URL: ${POLICIES_URL}
       ADMIN_URL: http://admin:9010
       ADMIN_USER: ${ADMIN_USER}
@@ -534,6 +578,8 @@ services:
       postgres:
         condition: service_healthy
       appointments-test:
+        condition: service_healthy
+      catalogo-test:
         condition: service_healthy
     deploy:
       resources:

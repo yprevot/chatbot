@@ -969,9 +969,20 @@ async def chat(request: Request):
             })
 
     if not reply:
-        await log_error("model", 502, "el modelo devolvió una respuesta vacía",
+        # El gateway RESPONDIO —si no, ya habriamos salido por el except de
+        # arriba—: lo que pasa es que el modelo no produjo texto. Pasa sobre todo
+        # con prompts raros o adversarios, y es intermitente.
+        #
+        # Devolver 502 "El asistente no esta disponible" era mentir: el asistente
+        # esta perfectamente disponible. El visitante leia un mensaje de averia
+        # por un tropiezo del modelo, y quien mirase la monitorizacion veria una
+        # caida que no existio. Se registra igual —interesa saber cuanto pasa—
+        # pero al cliente se le dice lo que de verdad ocurre.
+        log.warning("el modelo devolvió una respuesta vacía (sesion %s)", session_id)
+        await log_error("model", 200, "el modelo devolvió una respuesta vacía",
                         session_id, request_id, {"herramientas": herramientas_usadas})
-        return err(502, "upstream_error", "El asistente no está disponible en este momento.")
+        reply = ("Perdona, no he sabido qué responder a eso. ¿Puedes decírmelo "
+                 "de otra forma?")
 
     # ── Guarda de idioma ────────────────────────────────────────────────────
     # Un reintento acotado: solo se paga cuando el modelo se ha ido de idioma.

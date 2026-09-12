@@ -179,6 +179,11 @@ necesitas. Ahora se espera a una consulta real y a que se mantenga.
 
 ## 3 · Flexibilidad
 
+> **Comprobado el 2026-09-11:** el modelo de datos SÍ es genérico. Un vertical de
+> barbería corre sobre la misma imagen del catálogo cambiando solo la base y cuatro
+> variables de vocabulario (`services/tester/tests/test_vertical.py`, 9 pruebas).
+> Lo que NO aguanta el cambio de vertical es la agenda: ver F-c.
+
 ### Lo que el plan ya recoge
 
 | Fase | Qué |
@@ -195,7 +200,7 @@ necesitas. Ahora se espera a una consulta real y a que se mantenga.
 |---|---|---|
 | F-a | **Restricciones `UNIQUE` globales** | `sku`, `existencias.referencia`, `citas.codigo` e `idem_key` son únicos en toda la tabla. Con esquema por cliente no colisionan; si algún día se consolida, sí. Y **dos clientes pueden generar el mismo código de cita de 6 caracteres** — hoy es imposible verlo porque hay uno solo |
 | F-b | **`citas` sigue con `modelo` y `version`** | Columnas de coches en un servicio que se quiere genérico. Previsto en la Fase 22, pero conviene no olvidarlo |
-| F-c | **`duracion_min` es por día, no por servicio** | Un corte de 30 min y un tinte de 2 h no caben en el modelo actual. Es un cambio del cálculo de huecos, no un renombrado |
+| F-c | **`duracion_min` es por día, no por servicio** | Un corte de 30 min y un tinte de 2 h no caben en el modelo actual. Es un cambio del cálculo de huecos, no un renombrado. **Desde el 2026-09-11 está VIGILADA**, no solo anotada: `test_fc_la_agenda_deberia_respetar_la_duracion_del_servicio` es un `xfail(strict=True)`, así que el día que se implemente la prueba pasará y romperá la batería, obligando a quitar la marca. El catálogo **sí** guarda la duración por servicio; lo que la ignora es `_huecos()` |
 | F-d | **El vocabulario está a medio camino** | Vive en el entorno (`VOC_ITEM`…), que es por instalación. Con varios clientes tiene que ser por cliente |
 | F-e | **El idioma está cableado** | El prompt fuerza español y la guarda de idioma detecta CJK. Un cliente que atienda en inglés no funciona sin tocar código |
 | F-f | **Sin idempotencia en el chat** | Las citas la tienen; el chat no. Un reintento del widget por un corte de red duplica el mensaje del usuario y la llamada al modelo — y la paga |
