@@ -106,6 +106,7 @@ def test_flujo_completo_agendar_reagendar_cancelar():
     la vieja, todas las pruebas por separado pasarían y la agenda se llenaría de
     huecos fantasma.
     """
+    sid = f"flujo-{os.urandom(4).hex()}"
     huecos = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true")["huecos"]
     assert len(huecos) >= 2, "hacen falta al menos dos huecos libres para este flujo"
     primero, segundo = huecos[0]["inicio"], huecos[1]["inicio"]
@@ -113,15 +114,19 @@ def test_flujo_completo_agendar_reagendar_cancelar():
     # 1 · agendar
     cita = _post(f"{CITAS}/citas",
                  {"nombre": "Flujo Completo", "telefono": "5557770000",
-                  "inicio": primero, "session_id": "flujo-1"},
-                 {"Idempotency-Key": f"flujo-{primero}"})
+                  "inicio": primero, "session_id": sid},
+                 # Clave UNICA por pasada. Con una fija, la segunda ejecucion
+                 # recupera por idempotencia la cita de la primera —ya cancelada—
+                 # y la prueba falla al repetirse. Es la regla 8 del plan:
+                 # cualquier cosa debe poder ejecutarse dos veces seguidas.
+                 {"Idempotency-Key": f"flujo-{primero}-{os.urandom(6).hex()}"})
     codigo = cita["codigo"]
     assert _get(f"{CITAS}/citas/{codigo}")["estado"] == "activa"
 
     # 2 · reagendar
     req = urllib.request.Request(
         f"{CITAS}/citas/{codigo}",
-        data=json.dumps({"nuevo_inicio": segundo, "session_id": "flujo-1"}).encode(),
+        data=json.dumps({"nuevo_inicio": segundo, "session_id": sid}).encode(),
         headers={"Content-Type": "application/json"}, method="PATCH")
     movida = json.load(urllib.request.urlopen(req, timeout=30))
     assert movida["codigo"] == codigo, "reagendar no debe cambiar el código"
@@ -135,7 +140,7 @@ def test_flujo_completo_agendar_reagendar_cancelar():
 
     # 3 · cancelar
     _post(f"{CITAS}/citas/{codigo}/cancelar",
-          {"session_id": "flujo-1", "motivo": "prueba de flujo"})
+          {"session_id": sid, "motivo": "prueba de flujo"})
     final = _get(f"{CITAS}/citas/{codigo}")
     assert final["estado"] == "cancelada", f"quedó en estado {final['estado']}"
 
