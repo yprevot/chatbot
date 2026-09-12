@@ -2702,8 +2702,9 @@ docker compose logs -f n8n     # uno
    no se improvisa un stub que luego nadie limpia.
 3. **Nada se da por bueno sin ejecutar el criterio de aceptación.** Pegar la salida real de los
    comandos en el commit o en el reporte de la fase. "Debería funcionar" no cierra una fase.
-4. **Todas las imágenes con tag fijo.** Nada de `:latest` en `docker-compose.yml` (la excepción
-   documentada es `ollama/ollama` en el perfil de contenedor).
+4. **Todas las imágenes por digest.** Nada de `:latest` ni de etiquetas móviles. Desde el
+   2026-09-11 no hay excepciones: `ollama/ollama` también va por digest. Actualizar es un acto
+   deliberado — `make pin-images` informa y `--aplicar` lo escribe. Lo vigila el CI.
 5. **Ningún secreto en el repositorio.** Solo en `.env`, que está ignorado.
 6. **Ninguna clave de proveedor sale del contenedor `litellm`.** Si un agente se ve tentado de poner
    una API key en n8n, en nginx o en el widget, el diseño está mal aplicado: revisar la sección 4.3.
@@ -2715,6 +2716,22 @@ docker compose logs -f n8n     # uno
    dice explícitamente en su reporte. El plan es un artefacto vivo, no una lápida.
 10. **Idioma:** código y nombres de variable en inglés; comentarios, documentación y textos de la
     interfaz en español.
+11. **Nunca se borra ni se sobrescribe una base de datos, un `.env` o un equivalente sin copia
+    previa.** Equivalente = cualquier fichero que contenga estado o secretos irrecuperables:
+    `.env`, claves privadas, certificados, volúmenes de Docker, `backups/`.
+
+    La copia se hace **en la misma operación**, no «antes, a mano». Si el script que borra no sabe
+    copiar, el script está incompleto. Vale para `--force`, `--forzar`, `down -v`, `TRUNCATE`,
+    `DROP`, `rm` y cualquier reescritura.
+
+    **Por qué esta regla existe:** el 2026-09-11 se ejecutó `ci-env.sh --forzar` sobre un `.env`
+    configurado y regeneró las catorce contraseñas de un stack en marcha. Casi todo se rescató de
+    `docker inspect` —los contenedores seguían vivos con los valores buenos— pero
+    `BACKUP_PASSPHRASE` no vive en ningún contenedor: **los respaldos cifrados con ella quedaron
+    ilegibles**. Un dato irrecuperable perdido por una operación que se creía reversible.
+
+    Corolario: antes de borrar, preguntarse **dónde más existe este dato**. Si la respuesta es
+    «en ningún sitio», la copia no es una formalidad.
 
 ---
 

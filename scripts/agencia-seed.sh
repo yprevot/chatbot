@@ -6,6 +6,18 @@ require_env
 
 [ -z "$(dc ps -q agencia-db 2>/dev/null)" ] && { echo "[seed] agencia-db no esta levantada. Ejecuta: make agencia-up"; exit 1; }
 
+# Regla 11: seed.sql hace TRUNCATE del catalogo. Si la agencia ya tiene datos
+# —inventario ajustado a mano, alias añadidos— esto se los lleva por delante, y
+# "recargar los datos de prueba" no suena a operacion destructiva hasta que lo es.
+# Solo se respalda si HAY algo que perder: en una instalacion nueva sobra.
+if dc exec -T agencia-db psql -tAq -U "$(env_get CAT_DB_USER)" -d "$(env_get CAT_DB_NAME)" \
+     -c "SELECT 1 FROM catalogo_item LIMIT 1" 2>/dev/null | grep -q 1; then
+  echo "[seed] la agencia YA tiene datos y el seed hace TRUNCATE: respaldando antes…"
+  bash scripts/backup.sh >/dev/null || {
+    echo "[seed] el respaldo fallo. No se continua (regla 11 de docs/PLAN.md)."; exit 1; }
+  echo "[seed] respaldo hecho."
+fi
+
 aplicar() {  # $1 = base, $2 = usuario, $3... = ficheros
   local db="$1" user="$2"; shift 2
   for f in "$@"; do

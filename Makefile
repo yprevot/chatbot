@@ -30,8 +30,10 @@ up-ollama: ## Levanta el stack con Ollama en contenedor
 down: ## Detiene el stack (conserva los volumenes)
 	$(COMPOSE) down
 
-down-hard: ## Detiene el stack y BORRA los volumenes (destructivo)
+down-hard: ## Detiene el stack y BORRA los volumenes (respalda antes)
+	@bash scripts/respaldo-previo.sh "borrar TODOS los volúmenes (bases incluidas)"
 	$(COMPOSE) down -v
+	@echo "[down-hard] volúmenes borrados. El respaldo previo está en backups/.
 
 restart: ## Reinicia todos los servicios
 	$(COMPOSE) restart
@@ -147,5 +149,6 @@ backup: ## Respalda las bases (chat y agencia)
 restore: ## Restaura el ultimo respaldo (RESTORE_FILE=... para elegir)
 	@bash scripts/restore.sh
 
-clean: ## Borra logs y respaldos locales
+clean: ## Borra los logs locales (NO toca backups/)
 	rm -rf logs/*.txt logs/*.log
+	@echo "[clean] logs borrados. backups/ no se toca: ver regla 11 de docs/PLAN.md."

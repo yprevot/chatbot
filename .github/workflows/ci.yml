@@ -71,6 +71,36 @@ jobs:
           fi
           echo "todas las imagenes de terceros van por digest"
 
+      - name: Nada destructivo sin copia previa (regla 11)
+        run: |
+          # CLAUDE.md §1 y docs/PLAN.md §11: no se borra una base, un .env ni un
+          # equivalente sin respaldar en la MISMA operacion.
+          #
+          # Deliberadamente ESTRECHO. Un intento mas generico —"todo script que
+          # toque .env"— marcaba lib.sh y preflight.sh, que solo lo MENCIONAN en
+          # un mensaje de ayuda. Un check con falsos positivos enseña a ignorar
+          # el CI, y entonces no protege nada. Mejor cubrir bien lo que se sabe
+          # nombrar que cubrir mal todo.
+          fallos=0
+
+          # 1. `down -v` destruye los volumenes con las bases dentro.
+          for f in $(grep -rln 'down -v' Makefile scripts/ 2>/dev/null); do
+            grep -q 'respaldo-previo\|backup.sh' "$f" || {
+              echo "::error file=$f::usa 'down -v' sin respaldo previo"; fallos=1; }
+          done
+
+          # 2. ci-env.sh regenera el .env entero: tiene que copiarlo antes.
+          #    Es el script que causo la perdida de BACKUP_PASSPHRASE.
+          grep -q 'bak-' scripts/ci-env.sh || {
+            echo "::error file=scripts/ci-env.sh::regenera .env sin copia previa"; fallos=1; }
+
+          # 3. agencia-seed.sh hace TRUNCATE del catalogo.
+          grep -q 'backup.sh' scripts/agencia-seed.sh || {
+            echo "::error file=scripts/agencia-seed.sh::TRUNCATE sin respaldo previo"; fallos=1; }
+
+          [ $fallos -eq 0 ] && echo "regla 11: los destructivos conocidos respaldan antes"
+          exit $fallos
+
       - name: No hay secretos en lo que se versiona
         run: |
           # .env esta ignorado; esto caza el despiste de commitear uno.
