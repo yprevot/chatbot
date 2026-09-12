@@ -91,8 +91,8 @@ Todos comparten la misma forma:
 | Código HTTP | `error.code` | Cuándo |
 |---|---|---|
 | 400 | `invalid_request` | Falta `sessionId` o `message`, o son inválidos |
-| 405 | — | Método distinto de POST/OPTIONS |
-| 413 | — | Cuerpo mayor que `CHAT_MAX_BODY` (16 KB) |
+| 405 | `method_not_allowed` | Método distinto de POST/OPTIONS |
+| 413 | `body_too_large` | Cuerpo mayor que `CHAT_MAX_BODY` (16 KB) |
 | 403 | `origin_not_allowed` | Vino una cabecera `Origin` que no está en `ALLOWED_ORIGINS`. Los clientes que no mandan `Origin` no se ven afectados. Ver [`SECURITY.md`](SECURITY.md) §S2 |
 | 429 | `rate_limited` | Se superó el rate-limit por IP |
 | 502 | `upstream_error` | El orquestador o el gateway de modelos fallaron. Queda registrado en `chat_errors` |

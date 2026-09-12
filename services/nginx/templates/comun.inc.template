@@ -122,8 +122,15 @@
 
         # Solo se intercepta el 422 (ver location @invalid_request). Los 400, 502 y
         # 504 del orquestador ya cumplen el contrato y pasan sin tocar.
+        #
+        # 413 y 405 se repiten AQUI aunque esten a nivel de servidor: un
+        # error_page dentro de un location SUSTITUYE la lista heredada, no la
+        # amplia. Sin esto seguian saliendo como la pagina HTML de nginx, que es
+        # justo lo que docs/API.md promete que no pasa.
         proxy_intercept_errors on;
         error_page 422 = @invalid_request;
+        error_page 413 = @e413;
+        error_page 405 = @e405;
         proxy_pass $chat_upstream;
     }
 
@@ -197,6 +204,24 @@
     error_page 429 = @e429;
     error_page 502 = @e502;
     error_page 504 = @e504;
+    # 413 y 405 los generaba NGINX con su pagina HTML, y docs/API.md prometia
+    # que "todos los errores comparten la misma forma". No era verdad: un
+    # cliente que hace JSON.parse de la respuesta se encontraba un <html>.
+    # Lo encontro una prueba de mensaje larguisimo el 2026-09-11.
+    error_page 413 = @e413;
+    error_page 405 = @e405;
+
+    location @e413 {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin $cors_origin always;
+        return 413 '{"error":{"code":"body_too_large","message":"El mensaje es demasiado largo."}}';
+    }
+
+    location @e405 {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin $cors_origin always;
+        return 405 '{"error":{"code":"method_not_allowed","message":"Método no permitido."}}';
+    }
 
     location @e429 {
         default_type application/json;
