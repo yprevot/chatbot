@@ -107,3 +107,33 @@ def test_sin_correo_la_ficha_existe_igual(say, db, session_id):
                     (session_id,))
         email, token = cur.fetchone()
     assert token and email is None
+
+
+# ── La respuesta nunca sale envuelta en JSON ────────────────────────────────
+
+@pytest.mark.slow
+@pytest.mark.parametrize("pregunta", [
+    "¿Tienen el Tiguan Highline en azul?",
+    "¿Cuánto dura la garantía?",
+])
+def test_la_respuesta_no_sale_envuelta_en_json(say, session_id, pregunta):
+    """
+    REGRESION de un fallo real del 2026-09-11, visto al pasar a los modelos
+    :free de OpenRouter: en vez de texto devolvian
+
+        {"respuesta":"En azul no lo tenemos ahora mismo..."}
+
+    y el cliente leia las llaves. Es contagio de los resultados de herramienta,
+    que si son JSON.
+
+    Se desenvuelve en el SERVIDOR, no pidiendoselo al prompt: un texto normal
+    nunca parsea como objeto JSON, asi que la guarda es determinista aunque el
+    modelo no lo sea.
+    """
+    r = say(session_id, pregunta)
+    if r.status_code == 429:
+        pytest.skip("rate-limit")
+    assert r.status_code == 200, r.text[:200]
+    reply = (r.json().get("reply") or "").strip()
+    assert reply, "respuesta vacía"
+    assert not reply.startswith("{"), f"la respuesta salió como JSON: {reply[:160]}"

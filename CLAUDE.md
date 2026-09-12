@@ -87,6 +87,13 @@ Cosas que ya han costado una tarde. Si algo no cuadra, mira aquí primero.
   Redis: repetir la misma petición devuelve la misma respuesta y una medida
   parece estable cuando es una sola muestra. Usa `"cache": {"no-cache": true}`.
   Señal de alarma: latencias de 0,0 s.
+- **El tier gratuito de OpenRouter no aguanta una batería completa.** Medido:
+  45 de 82 turnos de `make test` acabaron en el modelo local por cuota agotada.
+  El chat no se cae —el repliegue de C-i funciona— pero un «168/168 en nube» no
+  significa que 168 corrieran en nube. Míralo con `repliegues_15min`.
+- **Los modelos `:free` elegidos son de razonamiento.** Sin
+  `reasoning: {enabled: false}` uno devuelve contenido vacío y otro vuelca su
+  razonamiento en la respuesta. Está desactivado en `config.cloud.yaml`.
 - **En perfil `cloud` sin clave válida, el chat responde igual.** Se repliega al
   modelo local. El campo `model` de la respuesta devuelve el alias, así que no
   sirve para distinguirlo; mira el log de `litellm` o `repliegues_15min` en

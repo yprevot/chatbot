@@ -233,6 +233,38 @@ Los campos del contrato (respuesta_sugerida, nota, confirmar, ui) sí son míos.
 # la ha visto dentro de una cadena JSON y la reproduce tal cual. Sin contemplarlo,
 # el filtro no la reconoce y el volcado llega entero a la pantalla: paso el
 # 2026-09-11 y lo caz\u00f3 la prueba de navegador.
+# ── El modelo a veces envuelve su respuesta en JSON ────────────────────────
+# Visto el 2026-09-11 con los modelos :free de OpenRouter: en vez de texto
+# devolvian {"respuesta":"En azul no lo tenemos..."} y el cliente leia las
+# llaves. Es contagio de los resultados de herramienta, que SI son JSON.
+#
+# Se desenvuelve en el servidor y no pidiendoselo al prompt —regla de la casa—
+# porque el prompt no garantiza nada y esto si: un texto normal nunca parsea
+# como objeto JSON.
+_CLAVES_TEXTO = ("respuesta", "mensaje", "reply", "text", "content", "answer",
+                 "respuesta_sugerida", "salida")
+
+
+def desenvolver_json(reply: str) -> str:
+    """Si la respuesta es un objeto JSON con el texto dentro, saca el texto."""
+    s = reply.strip()
+    if not (s.startswith("{") and s.endswith("}")):
+        return reply
+    try:
+        d = json.loads(s)
+    except json.JSONDecodeError:
+        return reply
+    if not isinstance(d, dict):
+        return reply
+    # Primero las claves que sabemos nombrar; si no, el unico valor de texto que
+    # haya. Con varios no se adivina: se deja como esta y se ve en el log.
+    for k in _CLAVES_TEXTO:
+        v = d.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    textos = [v for v in d.values() if isinstance(v, str) and len(v.strip()) > 20]
+    return textos[0].strip() if len(textos) == 1 else reply
+
 _ABRE  = r"\[DATOS-[0-9a-zA-Z]*\]"
 _CIERRA = r"\[\\?/DATOS-[0-9a-zA-Z]*\]"      # admite la barra escapada: [\/DATOS-…]
 _MARCA = re.compile(rf"(?:{_ABRE}|{_CIERRA})\s*")
@@ -970,6 +1002,13 @@ async def chat(request: Request):
         except Exception as exc:  # noqa: BLE001
             log.error("el reintento de idioma falló: %s", exc)
             reply = "Perdona, se me ha cruzado la respuesta. ¿Puedes repetirme la pregunta?"
+
+    # El modelo a veces envuelve su respuesta en JSON. Va ANTES de las guardas de
+    # S15 y de invencion: todas miran el texto, y con las llaves puestas
+    # buscarian dentro de una cadena escapada.
+    if (limpio := desenvolver_json(reply)) != reply:
+        log.warning("el modelo envolvió su respuesta en JSON (sesion %s)", session_id)
+        reply = limpio
 
     # ── S15 · la valla no se le enseña al usuario ───────────────────────────
     # El modelo copia la marca en su respuesta de vez en cuando. Borrarla aqui es

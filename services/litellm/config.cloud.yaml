@@ -6,6 +6,13 @@
 
 model_list:
 
+  # Los tres modelos :free elegidos son de RAZONAMIENTO, y eso rompe el chat de
+  # dos formas distintas (medido el 2026-09-11 con la clave nueva):
+  #   · nex-n2.5-pro se gasto 147 de 159 tokens pensando y devolvio el contenido
+  #     VACIO. El orquestador convierte eso en un 502 y el cliente no ve nada.
+  #   · nemotron-super volcaba el razonamiento DENTRO de content: el usuario
+  #     leia "Okay, the user is asking about the warranty...".
+  # Con reasoning desactivado: 0 tokens de razonamiento y respuesta limpia.
   # ── Alias publicos (lo unico que difiere entre config.local y config.cloud) ──
   # El id real del modelo se toma de .env (CLOUD_*_MODEL).
   # Si tu version de LiteLLM no resuelve os.environ/ en el campo "model",
@@ -14,16 +21,22 @@ model_list:
     litellm_params:
       model: os.environ/CLOUD_CHAT_MODEL
       api_key: os.environ/OPENROUTER_API_KEY
+      reasoning:
+        enabled: false
 
   - model_name: chat-fast
     litellm_params:
       model: os.environ/CLOUD_FAST_MODEL
       api_key: os.environ/OPENROUTER_API_KEY
+      reasoning:
+        enabled: false
 
   - model_name: chat-smart
     litellm_params:
       model: os.environ/CLOUD_SMART_MODEL
       api_key: os.environ/OPENROUTER_API_KEY
+      reasoning:
+        enabled: false
 
   # ── Catalogo local explicito (disponible en cualquier perfil) ──────────────
   - model_name: local-qwen
