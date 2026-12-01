@@ -11,7 +11,7 @@ COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker
         migrate chats chat errors trace logs-ui test test-fast test-security \
         test-db test-widget gateway-keys pin-images retencion restore-verificar \
         medir-herramientas gasto iconos gen-llm llm-cadenas llm-check \
-        agencia-up agencia-down agencia-seed ingest-politicas panel \
+        agencia-up agencia-down agencia-seed ingest-politicas giro panel \
         widget-build config clean
 
 help: ## Muestra esta ayuda
@@ -88,6 +88,9 @@ agencia-seed: ## Carga esquema y datos de prueba de la agencia
 ingest-politicas: ## Reindexa docs/politicas/ en el RAG (idempotente)
 	@docker compose --env-file .env exec -T policies python -c \
 	 "import urllib.request,json; print(json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8092/ingesta',method='POST'),timeout=300)))"
+
+giro: ## Cambia el giro de ejemplo (agencia | clinica | restaurante): make giro ARGS=clinica
+	@bash scripts/switch-giro.sh $(ARGS)
 
 migrate: ## Aplica services/postgres/schema.sql a un stack ya levantado
 	@bash scripts/migrate.sh

@@ -480,7 +480,7 @@ services:
       CORPUS_DIR: /corpus
       TZ: ${TZ}
     volumes:
-      - ./docs/politicas:/corpus:ro
+      - ./${CORPUS_DIR:-docs/politicas}:/corpus:ro
     depends_on:
       agencia-db:
         condition: service_healthy
@@ -531,7 +531,7 @@ services:
     volumes:
       # rw: el panel permite editar las politicas. Es el unico bind mount de
       # escritura del stack.
-      - ./docs/politicas:/corpus
+      - ./${CORPUS_DIR:-docs/politicas}:/corpus
     ports:
       - "${PUBLIC_BIND:-127.0.0.1}:${ADMIN_PORT:-9010}:9010"
     depends_on:

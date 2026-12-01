@@ -102,6 +102,7 @@ Se levantan cuando `agencia` está incluido en `COMPOSE_PROFILES`. El bootstrap 
 make agencia-up        # inventario + citas + políticas (y su base)
 make agencia-seed      # esquema y datos de prueba
 make ingest-politicas  # indexa docs/politicas/ en el RAG
+make giro ARGS=clinica # cambia entre giros de ejemplo: agencia | clinica | restaurante
 make agencia-down      # párralos y observa cómo degrada el chat
 ```
 

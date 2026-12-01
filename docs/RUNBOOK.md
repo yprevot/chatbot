@@ -71,12 +71,21 @@ docker compose up -d --force-recreate nginx
 ### Cambiar el comportamiento o el negocio del asistente
 
 El orquestador carga la taxonomía, opciones, colores y vocabulario desde `GET /catalogo`
-(con caché de 60 s). Para adaptar el asistente a otro negocio (sin tocar Python):
+(con caché de 60 s). Para cambiar entre los tres giros de ejemplo incluidos (respalda `.env` y bases antes):
+
+```bash
+make giro                    # lista los giros disponibles y el actual
+make giro ARGS=clinica       # Clínica Dental Sonrisa
+make giro ARGS=restaurante   # Bistró La Terraza
+make giro ARGS=agencia       # Agencia Volkswagen (por defecto; todas las pruebas)
+```
+
+Para adaptar el asistente a otro negocio propio (sin tocar Python):
 
 1. Carga tu catálogo y políticas en las bases (`agencia-db` / `docs/politicas/`) o usa el panel (`make panel`).
-2. Ajusta en `.env`: `VOC_ITEM`, `VOC_ITEMS`, `VOC_CATEGORIA`, `VOC_NOMBRE`, `CHAT_SYSTEM_PROMPT` y, si quieres, `BUSINESS_NAME` y `CATALOGO_NOTAS`.
+2. Ajusta en `.env`: `VOC_ITEM`, `VOC_ITEMS`, `VOC_CATEGORIA`, `VOC_NOMBRE`, `CHAT_SYSTEM_PROMPT`, `CORPUS_DIR` y, si quieres, `BUSINESS_NAME` y `CATALOGO_NOTAS`.
 3. Si el negocio solo necesita chat + políticas (sin inventario o sin citas), quita ese dominio de `TOOLS_ENABLED` en `.env`.
-4. Recrea el servicio: `docker compose --env-file .env up -d --force-recreate orchestrator catalogo`.
+4. Recrea el servicio: `docker compose --env-file .env up -d --force-recreate orchestrator catalogo policies admin`.
 
 ### Cambiar el modelo local
 

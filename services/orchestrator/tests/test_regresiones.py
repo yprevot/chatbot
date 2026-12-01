@@ -142,6 +142,9 @@ class NegocioGenerico(unittest.IsolatedAsyncioTestCase):
         self.ctx = ExitStack()
         self.ctx.enter_context(patch.object(app, 'pool', Pool()))
         self.ctx.enter_context(patch.object(app, 'redis_cli', None))
+        self.ctx.enter_context(patch.object(app, 'CHAT_SYSTEM_PROMPT', 'Eres el asistente del negocio.'))
+        self.ctx.enter_context(patch.object(app, 'BUSINESS_NAME', 'Barbería Prueba'))
+        self.ctx.enter_context(patch.object(app, 'CATALOGO_NOTAS', ''))
         self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'catalogo,citas'}))
         app.tools.catalogo.fijar_perfil(self.BARBERIA, ttl=300)
         self.addCleanup(app.tools.catalogo.fijar_perfil, None)
@@ -186,5 +189,30 @@ class NegocioGenerico(unittest.IsolatedAsyncioTestCase):
         r = await app.chat(Request('¿Cuánto cuesta la consulta?'))
         self.assertEqual(r['reply'], 'La consulta general cuesta $500.')
         self.assertNotIn('Catálogo oficial', gateway.payloads[0]['messages'][0]['content'])
+    def test_otros_giros_clinica_y_restaurante(self):
+        clinica = {
+            'vocabulario': {'item': 'tratamiento', 'items': 'tratamientos',
+                            'categoria': 'especialidad', 'nombre': 'servicio'},
+            'categorias': [
+                {'categoria': 'Prevención', 'nombres': ['Limpieza dental']},
+                {'categoria': 'Ortodoncia', 'nombres': ['Alineadores transparentes']},
+            ],
+            'colores': [],
+        }
+        restaurante = {
+            'vocabulario': {'item': 'platillo', 'items': 'platillos',
+                            'categoria': 'sección', 'nombre': 'platillo'},
+            'categorias': [
+                {'categoria': 'Platos fuertes', 'nombres': ['Salmón a la parrilla', 'Risotto de hongos']},
+                {'categoria': 'Postres', 'nombres': ['Tiramisú clásico']},
+            ],
+            'colores': [],
+        }
+        app.tools.catalogo.fijar_perfil(clinica, ttl=300)
+        self.assertIn('Limpieza dental', app.system_prompt('c1'))
+        self.assertEqual(app.catalog_filters('¿Cuánto cuesta la limpieza dental?'), {'nombre': 'Limpieza dental'})
+        app.tools.catalogo.fijar_perfil(restaurante, ttl=300)
+        self.assertIn('Salmón a la parrilla', app.system_prompt('r1'))
+        self.assertEqual(app.catalog_filters('¿Tienen risotto de hongos?'), {'nombre': 'Risotto de hongos'})
 
 if __name__ == '__main__': unittest.main()
