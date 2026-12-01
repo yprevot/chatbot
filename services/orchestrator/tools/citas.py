@@ -20,12 +20,13 @@ BASE = os.getenv("APPOINTMENTS_URL", "http://appointments:8091")
                       "description": "Fecha inicial en formato AAAA-MM-DD. Si el usuario "
                                      "dice 'mañana' o 'el jueves', conviértelo tú."},
             "dias": {"type": "integer", "description": "Cuántos días mirar (1-14)"},
+            "hora": {"type": "string", "description": "Hora exacta HH:MM cuando el usuario la pide"},
         },
         "required": [],
     },
 })
-async def consultar_disponibilidad(desde=None, dias=None):
-    params = {k: v for k, v in {"desde": desde, "dias": dias}.items() if v is not None}
+async def consultar_disponibilidad(desde=None, dias=None, hora=None):
+    params = {k: v for k, v in {"desde": desde, "dias": dias, "hora": hora}.items() if v is not None}
     return await pedir("GET", f"{BASE}/disponibilidad", params=params)
 
 

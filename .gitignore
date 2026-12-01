@@ -21,3 +21,7 @@ services/widget/dist/*.map
 # convierte el bind mount en un directorio y nginx no arranca.
 services/nginx/certs/*
 !services/nginx/certs/.gitkeep
+
+# Cachés locales de Python
+__pycache__/
+*.py[cod]

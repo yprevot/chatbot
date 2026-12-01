@@ -3,6 +3,9 @@
 # Idempotente: el seed hace TRUNCATE antes de insertar.
 source "$(dirname "$0")/lib.sh"
 require_env
+INICIALIZAR=0
+[ "${1:-}" = "--inicializar" ] && INICIALIZAR=1
+CARGAR_DATOS=1
 
 [ -z "$(dc ps -q agencia-db 2>/dev/null)" ] && { echo "[seed] agencia-db no esta levantada. Ejecuta: make agencia-up"; exit 1; }
 
@@ -10,13 +13,6 @@ require_env
 # —inventario ajustado a mano, alias añadidos— esto se los lleva por delante, y
 # "recargar los datos de prueba" no suena a operacion destructiva hasta que lo es.
 # Solo se respalda si HAY algo que perder: en una instalacion nueva sobra.
-if dc exec -T agencia-db psql -tAq -U "$(env_get CAT_DB_USER)" -d "$(env_get CAT_DB_NAME)" \
-     -c "SELECT 1 FROM catalogo_item LIMIT 1" 2>/dev/null | grep -q 1; then
-  echo "[seed] la agencia YA tiene datos y el seed hace TRUNCATE: respaldando antes…"
-  bash scripts/backup.sh >/dev/null || {
-    echo "[seed] el respaldo fallo. No se continua (regla 11 de docs/PLAN.md)."; exit 1; }
-  echo "[seed] respaldo hecho."
-fi
 
 aplicar() {  # $1 = base, $2 = usuario, $3... = ficheros
   local db="$1" user="$2"; shift 2
@@ -28,8 +24,25 @@ aplicar() {  # $1 = base, $2 = usuario, $3... = ficheros
 }
 
 aplicar "$(env_get CAT_DB_NAME)"   "$(env_get CAT_DB_USER)" \
-        services/catalogo/schema.sql services/catalogo/seed.sql \
+        services/catalogo/schema.sql \
   || { echo "[seed] FALLO al cargar el catalogo"; exit 1; }
+EXISTENTES="$(dc exec -T agencia-db psql -v ON_ERROR_STOP=1 -tAq -U "$(env_get CAT_DB_USER)" -d "$(env_get CAT_DB_NAME)" \
+  -c "SELECT (SELECT count(*) FROM catalogo_item) + (SELECT count(*) FROM existencias) + (SELECT count(*) FROM item_alias)")" || exit 1
+if [ "$EXISTENTES" != "0" ]; then
+  if [ "$INICIALIZAR" = "1" ]; then
+    CARGAR_DATOS=0
+    echo "[seed] catálogo existente: se conserva; solo se aplican esquemas."
+  else
+    echo "[seed] la agencia YA tiene datos y el seed hace TRUNCATE: respaldando antes…"
+    bash scripts/backup.sh >/dev/null || {
+      echo "[seed] el respaldo fallo. No se continua (regla 11 de docs/PLAN.md)."; exit 1; }
+    echo "[seed] respaldo hecho."
+  fi
+fi
+
+if [ "$CARGAR_DATOS" = "1" ]; then
+  aplicar "$(env_get CAT_DB_NAME)" "$(env_get CAT_DB_USER)" services/catalogo/seed.sql || exit 1
+fi
 
 if [ -f services/appointments/schema.sql ]; then
   aplicar "$(env_get CITAS_DB_NAME)" "$(env_get CITAS_DB_USER)" \

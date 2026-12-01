@@ -16,7 +16,7 @@
 source "$(dirname "$0")/lib.sh"
 require_env
 mkdir -p backups
-STAMP="$(date +%Y%m%d-%H%M)"
+STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 
 CIFRAR="$(env_get BACKUP_CIFRAR || echo true)"
 KEY_FILE="$(env_get BACKUP_KEY_FILE || true)"
@@ -52,13 +52,13 @@ export BK_PASS="${PASS:-}"
 
 echo "[backup] volcando Postgres (chat)…"
 f="backups/${STAMP}-chat.$(ext)"
-dc exec -T postgres pg_dumpall -U "$(env_get POSTGRES_USER)" | sellar "$f"
+dc exec -T postgres pg_dumpall -U "$(env_get POSTGRES_USER)" | sellar "$f" || exit 1
 echo "[backup] -> $f ($(du -h "$f" | cut -f1))"
 
 if [ -n "$(dc ps -q agencia-db 2>/dev/null)" ]; then
   echo "[backup] volcando Postgres (agencia)…"
   f="backups/${STAMP}-agencia.$(ext)"
-  dc exec -T agencia-db pg_dumpall -U "$(env_get AGENCIA_DB_USER)" | sellar "$f"
+  dc exec -T agencia-db pg_dumpall -U "$(env_get AGENCIA_DB_USER)" | sellar "$f" || exit 1
   echo "[backup] -> $f ($(du -h "$f" | cut -f1))"
 else
   echo "[backup] agencia-db no esta levantada; se omite"

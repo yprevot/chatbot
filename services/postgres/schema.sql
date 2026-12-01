@@ -180,7 +180,9 @@ BEGIN
 END
 $$;
 
-GRANT CONNECT ON DATABASE chatbot TO chat_ro;
+DO $$ BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO chat_ro', current_database());
+END $$;
 GRANT USAGE ON SCHEMA public TO chat_ro;
 GRANT SELECT ON conversaciones, conversaciones_panel, chat_messages, chat_errors,
                 chat_sessions, chat_trace, tool_calls TO chat_ro;
@@ -188,17 +190,17 @@ GRANT SELECT ON conversaciones, conversaciones_panel, chat_messages, chat_errors
 -- El esquema lo aplica el superusuario (necesita CREATE ROLE), asi que hay que
 -- devolverle la propiedad al rol del dominio o el orquestador no podria escribir.
 DO $$
-DECLARE obj text;
+DECLARE obj text; app_user text := coalesce(current_setting('app.chatbot_user', true), 'chatbot');
 BEGIN
   FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER TABLE public.%I OWNER TO chatbot', obj);
+    EXECUTE format('ALTER TABLE public.%I OWNER TO %I', obj, app_user);
   END LOOP;
   FOR obj IN SELECT viewname FROM pg_views WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER VIEW public.%I OWNER TO chatbot', obj);
+    EXECUTE format('ALTER VIEW public.%I OWNER TO %I', obj, app_user);
   END LOOP;
   FOR obj IN SELECT sequence_name FROM information_schema.sequences
              WHERE sequence_schema='public' LOOP
-    EXECUTE format('ALTER SEQUENCE public.%I OWNER TO chatbot', obj);
+    EXECUTE format('ALTER SEQUENCE public.%I OWNER TO %I', obj, app_user);
   END LOOP;
 END
 $$;

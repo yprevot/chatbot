@@ -26,7 +26,7 @@ head_ "0. Requisitos"
 command -v docker >/dev/null 2>&1 || fatal "docker no esta en el PATH. Instala y abre OrbStack."
 docker info >/dev/null 2>&1 || fatal "el daemon de Docker no responde. Abre OrbStack y reintenta."
 docker compose version >/dev/null 2>&1 || fatal "falta el plugin 'docker compose' v2."
-[ -f .env ] || fatal "falta .env (copia .env.example y personaliza los secretos)."
+[ -f "$ENV_FILE" ] || fatal "falta .env (copia .env.example y personaliza los secretos)."
 ok "docker $(docker version --format '{{.Server.Version}}') · contexto $(docker context show)"
 
 # ── 1. Permisos de los bind mounts ──────────────────────────────────────────
@@ -39,12 +39,12 @@ ok "permisos de lectura asegurados en services/ y scripts/"
 
 # ── 2. Artefactos derivados ─────────────────────────────────────────────────
 head_ "2. Artefactos derivados"
-bash scripts/gen-origins.sh
+bash scripts/gen-origins.sh || fatal "no se pudieron generar los orígenes"
 # S-i: genera conf.d/tls.conf (vacio si TLS_ENABLED=false). Tiene que
 # existir ANTES de levantar nginx: un bind mount a un fichero que no
 # esta hace que Docker cree un directorio en su lugar.
-bash scripts/gen-tls.sh
-bash scripts/build-widget.sh
+bash scripts/gen-tls.sh || fatal "no se pudo generar TLS"
+bash scripts/build-widget.sh || fatal "no se pudo generar el widget"
 
 # ── 3. Validacion de la configuracion de Compose ────────────────────────────
 head_ "3. Configuracion de Compose"
@@ -60,7 +60,7 @@ head_ "5. Levantando el stack"
 OLLAMA_MODE="$(env_get OLLAMA_MODE || echo host)"
 if [ "$OLLAMA_MODE" = "container" ]; then
   info "     modo ollama-container (solo CPU en Apple Silicon)"
-  docker compose --env-file .env -f docker-compose.yml -f docker-compose.ollama.yml \
+  docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.ollama.yml \
     --profile ollama-container up -d || fatal "fallo 'docker compose up'"
 else
   dc up -d || fatal "fallo 'docker compose up'"
@@ -84,7 +84,7 @@ dc ps
 # initdb solo corre con el volumen vacio; esto pone al dia los que ya existen.
 head_ "5b. Esquema de 'chatbot'"
 bash scripts/migrate.sh >/dev/null 2>&1 && ok "schema.sql aplicado (tablas y vistas al dia)" \
-  || warn "no se pudo aplicar schema.sql — revisa: bash scripts/migrate.sh"
+  || fatal "no se pudo aplicar schema.sql — revisa: bash scripts/migrate.sh"
 
 # ── 6. Modelos de Ollama ────────────────────────────────────────────────────
 head_ "6. Modelos"
@@ -94,15 +94,26 @@ else
   info "     perfil cloud: se omite la descarga de modelos locales"
 fi
 
+# Las claves pertenecen al gateway, también en modo de conversación pura.
+bash scripts/gateway-keys.sh || fatal "no se pudieron verificar las claves del gateway"
+dc up -d --force-recreate orchestrator || fatal "no se pudo recrear el orquestador"
+wait_healthy orchestrator 120 || fatal "el orquestador no está listo"
+
 # ── 6b. Bloque de la agencia (perfil "agencia") ─────────────────────────────
 head_ "6b. Bloque de la agencia"
 if echo ",$(env_get COMPOSE_PROFILES)," | grep -q ',agencia,'; then
-  bash scripts/agencia-seed.sh >/dev/null 2>&1 && ok "esquema y datos de prueba cargados" \
-    || warn "el seed de la agencia no termino limpio — revisa: bash scripts/agencia-seed.sh"
+  bash scripts/agencia-seed.sh --inicializar >/dev/null 2>&1 && ok "esquemas listos; catálogo existente conservado" \
+    || fatal "el esquema de agencia no terminó limpio — revisa: bash scripts/agencia-seed.sh --inicializar"
+  dc up -d --force-recreate orchestrator policies admin || fatal "no se pudieron recrear los servicios"
+  for svc in orchestrator policies admin; do
+    wait_healthy "$svc" 120 || fatal "$svc no está listo después de inicializar"
+  done
   if dc exec -T policies python -c "import urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8092/ingesta',method='POST'),timeout=300)" >/dev/null 2>&1; then
     ok "politicas indexadas en el RAG"
   else
-    warn "no se pudo indexar docs/politicas — revisa: make ingest-politicas"
+    # Es un FALLO, no un aviso: sin indice el bot contesta «no tengo esa
+    # informacion» a todo lo de politicas y el bootstrap daba «OK» igualmente.
+    bad "no se pudo indexar docs/politicas — revisa: make ingest-politicas"
   fi
 else
   info "     perfil 'agencia' no activo: solo chat conversacional"
@@ -129,4 +140,6 @@ echo " Escenario     : $(env_get LLM_PROFILE)   ·  cambiar con: make switch-clo
 echo
 echo " Reporte completo: $REPORT"
 echo "=============================================================="
-[ "$SMOKE" = "OK" ] && echo "BOOTSTRAP OK" || echo "BOOTSTRAP CON FALLOS"
+if [ "$SMOKE" = "OK" ] && [ "$FAIL" = "0" ]; then echo "BOOTSTRAP OK"; else echo "BOOTSTRAP CON FALLOS ($FAIL)"; fi
+
+[ "$SMOKE" = "OK" ] && [ "$FAIL" = "0" ] || exit 1

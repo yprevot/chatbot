@@ -136,17 +136,27 @@ async def _huecos(desde: date, dias: int) -> list[dict]:
 
 @app.get("/disponibilidad")
 async def disponibilidad(desde: str | None = None, dias: int = Query(7, ge=1, le=14),
-                         detalle: bool = False):
+                         detalle: bool = False, hora: str | None = None):
     try:
         d0 = date.fromisoformat(desde) if desde else datetime.now(TZ).date()
     except ValueError:
         return err(400, "fecha_invalida", f"'{desde}' no es una fecha AAAA-MM-DD.")
     if d0 < datetime.now(TZ).date():
-        d0 = datetime.now(TZ).date()
+        return {"huecos": [], "respuesta_sugerida": "Esa fecha ya pasó. ¿Qué fecha futura prefieres?"}
 
+    if hora:
+        try:
+            hora_pedida = dtime.fromisoformat(hora)
+            if len(hora) != 5:
+                raise ValueError
+        except ValueError:
+            return err(400, "hora_invalida", "La hora debe ser válida, en formato HH:MM.")
     huecos = await _huecos(d0, min(dias, MAX_DIAS))
+    if hora:
+        huecos = [h for h in huecos if datetime.fromisoformat(h["inicio"]).time() == hora_pedida]
     if not huecos:
-        return {"huecos": [], "nota": "No hay huecos libres en ese rango. Prueba más adelante."}
+        frase = "No hay huecos libres en la fecha y hora solicitadas. ¿Quieres consultar otra opción?"
+        return {"huecos": [], "respuesta_sugerida": frase, "nota": frase}
 
     # Se ofrecen pocos: una lista de 60 opciones no ayuda a nadie a decidir.
     top = huecos[:8]

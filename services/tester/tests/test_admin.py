@@ -309,3 +309,19 @@ def test_el_panel_no_puede_escribir_en_la_base_del_chat():
     for ruta in ("/conversaciones", "/conversaciones/ABC123"):
         estado, _ = _pide(op2, ruta, "POST", origen=ADMIN, datos={"x": "1"})
         assert estado in (405, 404, 403), f"{ruta} aceptó un POST ({estado})"
+
+@panel
+@pytest.mark.parametrize('origen', ['http://evil.admin:9010', 'http://admin:9010@evil.example', 'http://admin:9011', 'https://admin:9010'])
+def test_login_rechaza_origen_parecido(origen):
+    estado, _ = _pide(_cliente(False), '/entrar', 'POST', origen=origen,
+                       datos={'usuario': USER, 'clave': 'invalida', 'destino': '/'})
+    assert estado == 403
+
+@panel
+@pytest.mark.parametrize('hora', ['99:00', '24:00', '12:60'])
+def test_horario_invalido_no_produce_500(hora):
+    op, estado = _entrar()
+    assert estado == 200
+    estado, _ = _pide(_crudo(op), '/horarios/1', 'POST', origen=ADMIN,
+                       datos={'apertura': hora, 'cierre': '18:00', 'abierto': 'si', 'duracion_min': 30, 'asesores': 1})
+    assert estado in (303, 400), estado

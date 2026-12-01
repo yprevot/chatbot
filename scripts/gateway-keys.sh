@@ -56,7 +56,10 @@ borrar() {
     -d "{\"key_aliases\":[\"$1\"]}" >/dev/null 2>&1 || true
 }
 
-echo "$SERVICIOS" | while IFS='|' read -r alias var modelos budget rpm; do
+COPIADO=0
+# Los servicios llegan por el descriptor 3, no por stdin: ningun comando de
+# dentro del bucle (backup.sh, curl...) puede ya tragarse los que faltan.
+while IFS='|' read -r -u 3 alias var modelos budget rpm; do
   [ -n "${alias:-}" ] || continue
   actual="$(env_get "$var" 2>/dev/null || true)"
 
@@ -70,14 +73,23 @@ echo "$SERVICIOS" | while IFS='|' read -r alias var modelos budget rpm; do
     warn "$alias tenia una clave que el gateway ya no reconoce; se reemite"
   fi
 
+  if [ "$COPIADO" = "0" ]; then
+    cp -p "$ENV_FILE" "${ENV_FILE}.bak-keys-$(date +%Y%m%d-%H%M%S)-$$" || exit 1
+    # </dev/null: sin esto el respaldo hereda el stdin del bucle (el heredoc)
+    # y se traga los servicios restantes: cada pasada emitía una sola clave.
+    bash scripts/backup.sh >/dev/null </dev/null || exit 1
+    COPIADO=1
+  fi
   borrar "$alias"
   nueva="$(emitir "$alias" "$modelos" "$budget" "$rpm")"
   if [ -z "$nueva" ]; then
-    bad "no se pudo emitir la clave de $alias"; continue
+    bad "no se pudo emitir la clave de $alias"; exit 1
   fi
-  env_set "$var" "$nueva"
+  env_set "$var" "$nueva" || exit 1
   ok "$alias -> $var  (modelos: $modelos · tope ${budget}\$/30d · ${rpm} rpm)"
-done
+done 3<<EOF
+$SERVICIOS
+EOF
 
 echo
 echo "[keys] AHORA hay que recrear los servicios para que la recojan:"

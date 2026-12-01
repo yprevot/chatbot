@@ -21,3 +21,10 @@ CREATE INDEX IF NOT EXISTS fragmentos_doc_idx ON fragmentos (documento);
 -- en un mensaje pasajero es un aviso que nadie lee. Aqui el panel puede
 -- enseñarlo mientras el texto siga publicado.
 ALTER TABLE fragmentos ADD COLUMN IF NOT EXISTS avisos TEXT[];
+
+-- Copia previa de los fragmentos retirados, incluida su representación vectorial.
+CREATE TABLE IF NOT EXISTS ingesta_respaldos (
+  id BIGSERIAL PRIMARY KEY,
+  creado_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  fragmento JSONB NOT NULL
+);

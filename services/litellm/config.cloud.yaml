@@ -41,12 +41,12 @@ model_list:
   # ── Catalogo local explicito (disponible en cualquier perfil) ──────────────
   - model_name: local-qwen
     litellm_params:
-      model: ollama_chat/qwen2.5:7b-instruct
+      model: os.environ/OLLAMA_CHAT_MODEL_ID
       api_base: os.environ/OLLAMA_BASE_URL
 
   - model_name: local-small
     litellm_params:
-      model: ollama_chat/qwen2.5:3b-instruct
+      model: os.environ/OLLAMA_FAST_MODEL_ID
       api_base: os.environ/OLLAMA_BASE_URL
 
   # Alternativa local de razonamiento (2B). Se pide por su nombre; NO es el
@@ -54,7 +54,7 @@ model_list:
   # chat no cambie sin que alguien lo decida. Medido en docs/PLAN.md 4.4.
   - model_name: local-minicpm
     litellm_params:
-      model: ollama_chat/hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M
+      model: os.environ/OLLAMA_ALT_MODEL_ID
       api_base: os.environ/OLLAMA_BASE_URL
 
   # ── Comodines de nube: permiten pedir CUALQUIER id del proveedor ───────────
@@ -89,7 +89,7 @@ model_list:
   #    asi cambiar a embeddings de nube es editar este YAML (regla 6 del plan).
   - model_name: embed-default
     litellm_params:
-      model: ollama/nomic-embed-text
+      model: os.environ/OLLAMA_EMBED_MODEL_ID
       api_base: os.environ/OLLAMA_BASE_URL
 
 litellm_settings:

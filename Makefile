@@ -33,7 +33,7 @@ down: ## Detiene el stack (conserva los volumenes)
 down-hard: ## Detiene el stack y BORRA los volumenes (respalda antes)
 	@bash scripts/respaldo-previo.sh "borrar TODOS los volúmenes (bases incluidas)"
 	$(COMPOSE) down -v
-	@echo "[down-hard] volúmenes borrados. El respaldo previo está en backups/.
+	@echo "[down-hard] volúmenes borrados. El respaldo previo está en backups/."
 
 restart: ## Reinicia todos los servicios
 	$(COMPOSE) restart
@@ -155,3 +155,12 @@ restore: ## Restaura el ultimo respaldo (RESTORE_FILE=... para elegir)
 clean: ## Borra los logs locales (NO toca backups/)
 	rm -rf logs/*.txt logs/*.log
 	@echo "[clean] logs borrados. backups/ no se toca: ver regla 11 de docs/PLAN.md."
+
+.PHONY: test-scripts
+test-scripts: ## Regresiones de los scripts de shell (gateway de mentira, sin tocar el stack)
+	@bash scripts/tests/gateway-keys.test.sh
+
+.PHONY: test-unit
+test-unit: ## Guardas del servidor con gateway adversario (sin datos reales)
+	docker compose --env-file .env run --rm --no-deps --build -v "$(CURDIR)/services/orchestrator/tests:/tests:ro" orchestrator python -m unittest discover -s /tests -v
+	docker compose --env-file .env run --rm --no-deps --build -v "$(CURDIR)/services/admin/tests:/tests:ro" admin python -m unittest discover -s /tests -v

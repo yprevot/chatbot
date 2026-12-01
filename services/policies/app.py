@@ -321,10 +321,12 @@ async def ingesta():
     # Lo que ya no esta en el corpus se borra: una politica derogada no puede
     # seguir contestando.
     borrados = 0
-    if vistos:
-        async with pool.connection() as conn:
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                "INSERT INTO ingesta_respaldos(fragmento) SELECT to_jsonb(f) FROM fragmentos f WHERE hash <> ALL(%s::text[])", (vistos,))
             cur = await conn.execute(
-                "DELETE FROM fragmentos WHERE hash <> ALL(%s) RETURNING 1", (vistos,))
+                "DELETE FROM fragmentos WHERE hash <> ALL(%s::text[]) RETURNING 1", (vistos,))
             borrados = len(await cur.fetchall())
 
     return {"nuevos": nuevos, "sin_cambio": sin_cambio, "borrados": borrados,

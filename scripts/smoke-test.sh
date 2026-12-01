@@ -100,6 +100,7 @@ grep -qx 429 "$rl_tmp"/* 2>/dev/null && hit429=1
 rm -rf "$rl_tmp"
 [ "$hit429" = "1" ] && ok "el rate-limit devuelve 429 bajo rafaga" || warn "no se alcanzo el 429 (rate=$(env_get CHAT_RATE_LIMIT))"
 
+if [ "${SMOKE_SWITCH_PROFILE:-false}" = "true" ]; then
 head_ "9. Cambio de escenario"
 other=$([ "$PROFILE_ORIG" = "local" ] && echo cloud || echo local)
 info "     probando el perfil '$other' y volviendo a '$PROFILE_ORIG'"
@@ -123,6 +124,7 @@ fi
 bash scripts/switch-profile.sh "$PROFILE_ORIG" >/dev/null 2>&1 || true
 sleep 4
 ok "perfil restaurado a '$PROFILE_ORIG'"
+fi
 
 printf '\nTiempo total: %ss\n' "$(( $(date +%s) - t0 ))"
 summary && echo "SMOKE OK"

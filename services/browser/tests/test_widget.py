@@ -196,3 +196,9 @@ def test_montar_el_widget_no_lanza_errores_de_javascript(demo, widget):
     widget.locator(".bubble").click()
     demo.wait_for_timeout(600)
     assert demo.errores_js == [], f"errores de JS en la página: {demo.errores_js}"
+
+
+def test_el_saludo_aparece_una_sola_vez(demo, widget):
+    widget.locator(".bubble").click()
+    widget.locator(".panel").wait_for(state="visible")
+    assert widget.locator(".log .msg.bot").count() == 1

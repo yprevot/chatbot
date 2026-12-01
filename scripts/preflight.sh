@@ -17,7 +17,13 @@ docker compose version >/dev/null 2>&1 && ok "docker compose v2 disponible" || b
 
 head_ "Puertos"
 PUBLIC_PORT="$(env_get PUBLIC_PORT || echo 8011)"
-for p in "$PUBLIC_PORT" 5678 4000; do
+# Todos los puertos que el compose publica en el host. Se leen del .env para
+# que el preflight no se quede atras cuando cambian (n8n y su 5678 ya no existen).
+LITELLM_PORT="$(env_get LITELLM_PORT || echo 4000)"
+ADMIN_PORT="$(env_get ADMIN_PORT || echo 9010)"
+DOZZLE_PORT="$(env_get DOZZLE_PORT || echo 9999)"
+TLS_PORT="$(env_get TLS_PORT || echo 8443)"
+for p in "$PUBLIC_PORT" "$TLS_PORT" "$LITELLM_PORT" "$ADMIN_PORT" "$DOZZLE_PORT"; do
   holder="$(lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | awk 'NR==2{print $1" (pid "$2")"}')"
   if [ -z "$holder" ]; then ok "puerto $p libre"
   else

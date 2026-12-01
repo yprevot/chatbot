@@ -54,7 +54,7 @@ async def buscar_catalogo(modelo=None, version=None, color=None, precio_max=None
     },
 })
 async def ficha_item(modelo, version=None):
-    params = {"modelo": modelo}
+    params = {"categoria": modelo}
     if version:
-        params["version"] = version
+        params["nombre"] = version
     return await pedir("GET", f"{BASE}/ficha", params=params)

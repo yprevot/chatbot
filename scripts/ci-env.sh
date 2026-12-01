@@ -9,6 +9,7 @@
 # salvo que se pida: sobrescribir las contraseñas de un stack en marcha lo deja
 # sin poder conectar a sus propias bases, y ese error se diagnostica fatal.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
 
 DEST="${ENV_FILE:-.env}"

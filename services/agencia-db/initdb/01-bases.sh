@@ -42,7 +42,7 @@ crear() {
 }
 
 # unaccent + pg_trgm: desambiguacion de nombres de modelo (Taos/Tiguan/Touareg)
-crear "${INV_DB_NAME}"  "${INV_DB_USER}"  "${INV_DB_PASSWORD}"  "unaccent pg_trgm fuzzystrmatch"
+crear "${CAT_DB_NAME}"  "${CAT_DB_USER}"  "${CAT_DB_PASSWORD}"  "unaccent pg_trgm fuzzystrmatch"
 # btree_gist: restriccion de exclusion que impide el doble-booking
 crear "${CITAS_DB_NAME}" "${CITAS_DB_USER}" "${CITAS_DB_PASSWORD}" "btree_gist"
 # vector: busqueda semantica de politicas

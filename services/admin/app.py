@@ -25,7 +25,7 @@ import os
 import re
 import secrets
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, time as dtime
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -230,9 +230,37 @@ async def crear_sesion(usuario_id: int, request: Request, usuario: str = "") -> 
 ABIERTAS = {"/healthz", "/entrar"}
 
 
+def origin_tuple(value: str) -> tuple | None:
+    try:
+        u = urllib.parse.urlsplit(value)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+            return None
+        return (u.scheme.lower(), u.hostname.lower(), u.port or (443 if u.scheme == "https" else 80))
+    except ValueError:
+        return None
+
+
+def same_origin(request: Request) -> bool:
+    value = request.headers.get("origin") or request.headers.get("referer") or ""
+    actual = origin_tuple(value)
+    return actual is not None and actual == origin_tuple(str(request.base_url))
+
+
+def valid_time(value: str) -> bool:
+    if not re.fullmatch(r"\d{2}:\d{2}", value):
+        return False
+    try:
+        dtime.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
 @app.middleware("http")
 async def guardas(request: Request, call_next):
     ruta = request.url.path
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not same_origin(request):
+        return Response(status_code=403, content="Origen no permitido")
     if ruta in ABIERTAS or ruta.startswith("/static/"):
         return await call_next(request)
 
@@ -243,16 +271,6 @@ async def guardas(request: Request, call_next):
             return RedirectResponse(f"/entrar?destino={destino}", status_code=303)
         return Response(status_code=401, content="Sesión expirada")
     request.state.usuario = u
-
-    # CSRF: la cookie viaja sola, así que un formulario en otra web podría
-    # escribir aquí. Se exige que el origen sea este mismo panel. La cookie es
-    # además SameSite=Strict, pero eso es la segunda red, no la primera.
-    if request.method not in ("GET", "HEAD"):
-        origen = request.headers.get("origin") or request.headers.get("referer") or ""
-        host = request.headers.get("host", "")
-        if host and host not in origen:
-            log.warning("escritura rechazada por origen: %r (host %r)", origen, host)
-            return Response(status_code=403, content="Origen no permitido")
 
     # Solo los administradores gestionan usuarios.
     if ruta.startswith("/usuarios") and u["rol"] != "admin":
@@ -458,7 +476,7 @@ async def editar_horario(request: Request, dia: int,
                          asesores: int = Form(2)):
     if not 0 <= dia <= 6:
         return volver("/horarios", err="Día inválido")
-    if not (re.fullmatch(r"\d{2}:\d{2}", apertura) and re.fullmatch(r"\d{2}:\d{2}", cierre)):
+    if not (valid_time(apertura) and valid_time(cierre)):
         return volver("/horarios", err="Las horas van en formato HH:MM")
     if apertura >= cierre and abierto == "si":
         return volver("/horarios", err="La hora de cierre debe ser posterior a la de apertura")
@@ -487,8 +505,11 @@ async def crear_excepcion(request: Request, fecha: str = Form(...),
         f = date.fromisoformat(fecha)
     except ValueError:
         return volver("/horarios", err=f"'{fecha}' no es una fecha válida")
-    ap = apertura if re.fullmatch(r"\d{2}:\d{2}", apertura or "") else None
-    ci = cierre if re.fullmatch(r"\d{2}:\d{2}", cierre or "") else None
+    if (apertura and not valid_time(apertura)) or (cierre and not valid_time(cierre)):
+        return volver("/horarios", err="Las horas deben ser válidas, en formato HH:MM")
+    ap, ci = apertura or None, cierre or None
+    if cerrado != "si" and ap and ci and ap >= ci:
+        return volver("/horarios", err="El cierre debe ser posterior a la apertura")
     async with citas.connection() as c:
         await c.execute(
             """INSERT INTO excepciones (fecha, cerrado, apertura, cierre, motivo)

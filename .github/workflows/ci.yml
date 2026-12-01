@@ -33,10 +33,13 @@ jobs:
           done
           exit $fallos
 
+      - name: Regresiones de los scripts de shell
+        run: bash scripts/tests/gateway-keys.test.sh
+
       - name: Sintaxis de los servicios Python
         run: |
           python3 -m compileall -q services/*/app.py services/orchestrator/tools/ \
-                                   services/tester/tests/
+                                   services/tester/tests/ services/orchestrator/tests/ services/admin/tests/
 
       - name: El .env de ejemplo cubre todo lo que usa el compose
         run: |
@@ -69,7 +72,12 @@ jobs:
           if [ -n "$sueltas" ]; then
             echo "::error::imagenes sin fijar por digest:"; echo "$sueltas"; exit 1
           fi
-          echo "todas las imagenes de terceros van por digest"
+          for f in services/*/Dockerfile; do
+            if grep '^FROM ' "$f" | grep -v '@sha256:'; then
+              echo "::error file=$f::imagen base sin digest"; exit 1
+            fi
+          done
+          echo "todas las imagenes de terceros y bases van por digest"
 
       - name: Nada destructivo sin copia previa (regla 11)
         run: |
@@ -178,7 +186,7 @@ jobs:
 
       - name: Cargar datos de la agencia
         run: |
-          bash scripts/agencia-seed.sh
+          bash scripts/agencia-seed.sh --inicializar
           bash scripts/migrate.sh
           bash scripts/gateway-keys.sh
           docker compose --env-file .env up -d --force-recreate orchestrator policies
@@ -186,6 +194,9 @@ jobs:
           curl -sf --max-time 60 -X POST http://127.0.0.1:8092/ingesta >/dev/null 2>&1 \
             || docker compose --env-file .env exec -T policies \
                  python -c "import urllib.request;urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8092/ingesta',method='POST'),timeout=120)"
+
+      - name: Regresiones de las guardas
+        run: make test-unit
 
       - name: Bateria de pruebas (sin las que miden al modelo)
         run: make test ARGS='-m "not slow" -q'

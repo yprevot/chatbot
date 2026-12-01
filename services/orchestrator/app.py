@@ -17,7 +17,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from contextlib import asynccontextmanager
 from typing import Any
@@ -377,9 +377,171 @@ def _sin_tildes(s: str) -> str:
 def pide_cita(mensaje: str) -> bool:
     """¿Esta pidiendo una cita, aunque la envuelva en otra cosa?"""
     n = _sin_tildes(mensaje)
+    if rechaza_cita(n):
+        return False
     if _PREGUNTA_POR_LA_CITA.search(n):
         return False
     return bool(_PIDE_CITA.search(n))
+
+
+def rechaza_cita(mensaje: str) -> bool:
+    n = _sin_tildes(mensaje)
+    return bool(re.search(r"\bno\s+(?:quiero|necesito|deseo|quisiera|puedo|voy a)\b[^.!?]{0,40}\b(?:cita|agendar|reservar|visita)\b", n))
+
+
+def fecha_cita(mensaje: str, ahora: datetime | None = None) -> dict | None:
+    """None deja las fechas complejas al modelo; nunca las ignora el atajo."""
+    n = _sin_tildes(mensaje)
+    hoy_local = (ahora or datetime.now(TZ)).date()
+    hora = re.search(r"\b(?:a las?\s+)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", n)
+    parametros = {}
+    if hora:
+        h, minutos = int(hora[1]), int(hora[2] or 0)
+        if hora[3]:
+            if not 1 <= h <= 12:
+                return None
+            h = h % 12 + (12 if hora[3] == "pm" else 0)
+        if h > 23 or minutos > 59:
+            return None
+        parametros["hora"] = f"{h:02}:{minutos:02}"
+    elif re.search(r"\b(tarde|noche|mediodia|\d{1,2}:\d{2})\b", n):
+        return None
+    if re.search(r"\b(o|entre|hasta|despues|antes)\b", n):
+        return None
+    encontrada = re.search(r"\b\d{4}-\d{2}-\d{2}\b", n)
+    if encontrada:
+        try:
+            d = date.fromisoformat(encontrada.group())
+        except ValueError:
+            return None
+    elif "pasado manana" in n:
+        d = hoy_local + timedelta(days=2)
+    elif re.search(r"\bmanana\b", n):
+        d = hoy_local + timedelta(days=1)
+    elif re.search(r"\bhoy\b", n):
+        d = hoy_local
+    else:
+        dias = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
+        mencionados = [i for i, dia in enumerate(dias) if re.search(rf"\b{dia}\b", n)]
+        if len(mencionados) == 1:
+            delta = (mencionados[0] - hoy_local.weekday()) % 7
+            d = hoy_local + timedelta(days=delta or 7)
+        elif re.search(r"\b(semana|mes|proximo|proxima)\b|\b\d{1,2}[/-]\d{1,2}\b|\b\d{1,2}\s+de\b", n):
+            return None
+        else:
+            return parametros
+    # El servicio no debe ofrecer hoy cuando se pide expresamente otra fecha.
+    return {**parametros, "desde": d.isoformat(), "dias": 1}
+
+
+
+def accion_cita(mensaje: str, historial_usuario: list[str], sesion: str) -> tuple | None:
+    """Acciones inequívocas: código/horario/datos salen del usuario, nunca del modelo."""
+    n = _sin_tildes(mensaje)
+    if rechaza_cita(mensaje) or re.search(r"\bno\b", n):
+        return None
+    codigo = re.search(rf"\b(?:codigo|cita)\s+([{_ALFABETO}]{{6}})\b", n.upper(), re.I)
+    momentos = re.findall(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?", mensaje)
+    if len(momentos) > 1:
+        return None
+    if codigo and re.search(r"\b(cancelar|cancela|anula|anular)\b", n):
+        return "gestionar_cita", {"codigo": codigo[1].upper(), "accion": "cancelar", "_sesion": sesion}
+    if codigo and momentos and re.search(r"\b(reagenda|reagendar|mueve|cambia)\b", n):
+        return "gestionar_cita", {"codigo": codigo[1].upper(), "accion": "reagendar", "nuevo_inicio": momentos[-1], "_sesion": sesion}
+    if not re.search(r"\b(confirmo|confirma|reserva|reservar|agendame|agenda)\b", n):
+        return None
+    textos = historial_usuario + [mensaje]
+    nombre, telefono = None, None
+    for texto in reversed(textos):
+        if nombre is None and (m := re.search(r"(?:me llamo|mi nombre es|soy)\s+([^\n.,;!?]+)", texto, re.I)):
+            candidato = re.split(r"\s+(?:y|mi|tel[eé]fono|confirmo|para|elijo)\b", m[1], maxsplit=1, flags=re.I)[0].strip()
+            if 2 <= len(candidato) <= 80 and re.fullmatch(r"[^\W\d_]+(?:[ '\-][^\W\d_]+){0,5}", candidato):
+                nombre = candidato
+        if telefono is None and (m := re.search(r"(?:tel[eé]fono|celular|m[oó]vil)(?:\s+es|:)?\s*(\+?\d[\d ()-]{5,24}\d)", texto, re.I)):
+            if 7 <= len(_digitos(m[1])) <= 15:
+                telefono = m[1].strip()
+    if not momentos:
+        # Solo un horario elegido por el usuario, sin fechas aportadas por el bot.
+        for texto in reversed(historial_usuario):
+            if re.search(r"\b(elijo|confirmo|horario)\b", _sin_tildes(texto)) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?", texto):
+                momentos = re.findall(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?", texto)
+                if momentos:
+                    break
+    if not (nombre and telefono and momentos):
+        return None
+    args = {"nombre": nombre, "telefono": telefono, "inicio": momentos[-1], "_sesion": sesion}
+    if datos_no_dichos(args, " ".join(textos)):
+        return None
+    for texto in reversed(textos):
+        if filtros := catalog_filters(texto):
+            args.update({k: v for k, v in filtros.items() if k in ("modelo", "version")})
+            break
+    return "crear_cita", args
+
+
+def respuesta_cita(resultado: dict, herramienta: str) -> str:
+    if herramienta == "crear_cita" and resultado.get("codigo") and resultado.get("inicio"):
+        cuando = resultado.get("cuando") or resultado["inicio"]
+        return f"Tu cita está confirmada para {cuando}. Tu código es {resultado['codigo']}. Guárdalo para cancelar o reagendar."
+    return resultado.get("nota") or resultado.get("detalle") or "No pude completar la operación. Inténtalo más tarde."
+
+def catalog_claim(texto: str) -> bool:
+    n = _sin_tildes(texto)
+    tema = r"\b(polo|jetta|tera|taos|tiguan|touareg|vehiculos?|coches?|autos?|sedanes?|suvs?|inventario|stock|colores?|precio|pesos|mxn)\b|\$\d"
+    hecho = r"\b(tenemos|hay|disponib\w*|cuesta\w*|precio\w*|colores?|vendemos)\b|\$\d"
+    return bool(re.search(tema, n) and re.search(hecho, n))
+
+
+def catalog_filters(texto: str) -> dict | None:
+    """Solo coincidencias exactas; los nombres ambiguos no se corrigen solos."""
+    n = _sin_tildes(texto)
+    modelos = [m for m in tools.catalogo.MODELOS if re.search(rf"\b{m.lower()}\b", n)]
+    if len(modelos) != 1:
+        return None
+    filtros = {"modelo": modelos[0]}
+    versiones = [v for v in tools.catalogo.VERSIONES if re.search(rf"\b{v.lower()}\b", n)]
+    if len(versiones) > 1:
+        return None
+    if versiones:
+        filtros["version"] = versiones[0]
+    color = re.search(r"\b((?:blanco|negro|gris|azul|rojo|verde|plata|amarillo|naranja|beige|cafe)(?:\s+(?:puro|metalico|marino|oscuro|claro))?)\b", n)
+    if color:
+        filtros["color"] = color.group(1)
+    if re.search(r"\b(precio|cuesta|cuanto|vale|presupuesto|hasta|menos de|maximo)\b|\$", n):
+        presupuesto = re.search(r"(?:presupuesto(?: de)?|hasta|menos de|maximo)\s*\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(\s*mil)?(?![\d,.])\b", n)
+        if presupuesto:
+            filtros["precio_max"] = float(presupuesto.group(1).replace(",", "")) * (1000 if presupuesto.group(2) else 1)
+        elif re.search(r"\b(presupuesto|hasta|menos de|maximo)\b", n):
+            return None
+    return filtros
+
+
+def catalog_answer(resultado: dict, pregunta: str) -> str:
+    if resultado.get("confirmar"):
+        return f"¿Te refieres a {resultado['confirmar'].get('sugerencia', 'otro modelo')}?"
+    if resultado.get("ambiguo"):
+        return "¿A cuál te refieres: " + ", ".join(resultado.get("candidatos", [])) + "?"
+    filas = resultado.get("resultados") or []
+    sugerida = resultado.get("respuesta_sugerida")
+    if not filas:
+        return sugerida or "No encontré disponibilidad con esos criterios. ¿Quieres consultar otra opción?"
+    n = _sin_tildes(pregunta)
+    partes = [sugerida or "Estos son los datos que acabo de consultar:"]
+    for fila in filas[:6]:
+        detalle = []
+        if re.search(r"\b(precio|cuesta|cuanto|vale|presupuesto|hasta|menos de|maximo)\b|\$", n) and fila.get("precio_desde") is not None:
+            detalle.append(f"desde ${fila['precio_desde']:,.0f} MXN, sujeto a confirmación")
+        if re.search(r"\b(color|colores|en)\b", n) and fila.get("colores"):
+            detalle.append("colores: " + ", ".join(fila["colores"]))
+        if not sugerida:
+            detalle.insert(0, "disponible" if fila.get("disponible") else "sin disponibilidad")
+        if re.search(r"\b(trae|equipamiento|motor|transmision|diferencia|diferencias)\b", n):
+            if fila.get("descripcion"):
+                detalle.append(fila["descripcion"])
+            detalle.extend(f"{k}: {v}" for k, v in (fila.get("atributos") or {}).items())
+        if detalle:
+            partes.append(f"{fila['categoria']} {fila['nombre']}: " + "; ".join(detalle) + ".")
+    return "\n".join(partes)
 
 
 # Alfabeto sin caracteres ambiguos: estos codigos se dictan por telefono.
@@ -456,10 +618,9 @@ def datos_no_dichos(argumentos: dict, texto_usuario: str) -> str | None:
     nombre = str(argumentos.get("nombre", "")).strip()
     if len(nombre) < 2:
         return "nombre"
-    plano = texto_usuario.lower()
-    # Basta con que UNA parte del nombre aparezca: la gente escribe "soy Marta" y
-    # el modelo compone "Marta Díaz" a partir de un apellido que si dijo antes.
-    if not any(p for p in nombre.lower().split() if len(p) > 2 and p in plano):
+    plano = set(re.findall(r"[^\W\d_]+", _sin_tildes(texto_usuario)))
+    partes = re.findall(r"[^\W\d_]+", _sin_tildes(nombre))
+    if not partes or not all(p in plano for p in partes):
         return "nombre"
     return None
 
@@ -607,14 +768,27 @@ async def _comprueba_cadena() -> tuple[int, dict[str, Any]]:
         if http is None:
             return "sin cliente"
         try:
-            # /health/liveliness del gateway: barato y no invoca al modelo.
+            # /models valida la credencial sin invocar al modelo.
             base = LITELLM_BASE_URL.rsplit("/v1", 1)[0]
-            r = await http.get(f"{base}/health/liveliness", timeout=5)
+            r = await http.get(f"{base}/v1/models", headers={"Authorization": f"Bearer {LITELLM_KEY}"}, timeout=5)
             return "ok" if r.status_code == 200 else f"http {r.status_code}"
         except Exception as exc:  # noqa: BLE001
             return f"error: {type(exc).__name__}"
 
+    async def modelo_local() -> str:
+        try:
+            base = os.environ["OLLAMA_BASE_URL"].rstrip("/")
+            r = await http.get(f"{base}/api/tags", timeout=5)
+            if r.status_code != 200:
+                return f"http {r.status_code}"
+            disponibles = {m["name"] for m in r.json().get("models", [])}
+            return "ok" if os.environ["OLLAMA_CHAT_MODEL"] in disponibles else "modelo no instalado"
+        except Exception as exc:
+            return f"error: {type(exc).__name__}"
+
     detalle["postgres"], detalle["gateway"] = await asyncio.gather(db(), gateway())
+    if os.getenv("LLM_PROFILE") == "local":
+        detalle["modelo_local"] = await modelo_local()
     sano = all(v == "ok" for v in detalle.values())
 
     # C-i: cuantas veces ha contestado el modelo de repliegue en los ultimos 15
@@ -752,7 +926,7 @@ async def chat(request: Request):
                 """SELECT role, content
                    FROM chat_messages
                    WHERE session_id = %s
-                   ORDER BY created_at DESC
+                   ORDER BY created_at DESC, id DESC
                    LIMIT %s""",
                 (session_id, history_limit),
             )
@@ -787,6 +961,12 @@ async def chat(request: Request):
     # oportunidad de equivocarse — y se equivocaba: al pulsar "Agendar una cita"
     # repetia la respuesta de inventario en vez de consultar la agenda.
     forzada = ACCIONES_DIRECTAS.get(message.strip().lower())
+    parametros_cita = fecha_cita(message)
+    operacion_cita = accion_cita(message, [c for r, c in rows if r == "user"], session_id)
+    if operacion_cita:
+        forzada, parametros_cita = operacion_cita
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?", message):
+        forzada, parametros_cita = "seleccionar_horario", {}
     # C-f: si no coincide con un boton, mirar si la frase pide cita igualmente.
     if not forzada and pide_cita(message):
         forzada = "consultar_disponibilidad"
@@ -812,16 +992,23 @@ async def chat(request: Request):
     # y solo puede estropearlo (comprobado: repetia la respuesta de inventario en
     # vez de consultar la agenda). Ademas responde al instante.
     # Nota: 'tool_choice' forzado NO sirve aqui — la ruta de Ollama lo ignora.
-    if forzada and any(e["function"]["name"] == forzada for e in esquemas):
+    habilitada = "crear_cita" if forzada == "seleccionar_horario" else forzada
+    if forzada and any(e["function"]["name"] == habilitada for e in esquemas):
         th = time.monotonic()
-        # Sin argumentos: consultar_disponibilidad no acepta _sesion y le daria
-        # TypeError, tirando la ejecucion al camino normal sin decir nada.
-        resultado, estado = await tools.ejecutar(forzada, {})
-        await log_tool_call(request_id, session_id, 0, forzada, {}, estado,
-                            int((time.monotonic() - th) * 1000),
-                            None if estado == "ok" else str(resultado.get("error")))
+        if forzada == "seleccionar_horario":
+            resultado, estado = {"respuesta_sugerida": "Para confirmar ese horario, dime tu nombre y teléfono y escribe «confirmo»."}, "ok"
+        elif parametros_cita is None:
+            resultado, estado = {"respuesta_sugerida": "¿Qué fecha y hora exactas prefieres para la cita?"}, "ok"
+        else:
+            resultado, estado = await tools.ejecutar(forzada, parametros_cita)
+        if parametros_cita is not None and forzada != "seleccionar_horario":
+            await log_tool_call(request_id, session_id, 0, forzada, parametros_cita, estado,
+                                int((time.monotonic() - th) * 1000),
+                                None if estado == "ok" else str(resultado.get("error")))
         sugerida = resultado.get("respuesta_sugerida") if isinstance(resultado, dict) else None
-        if estado == "ok" and sugerida:
+        if forzada in ("crear_cita", "gestionar_cita"):
+            sugerida = respuesta_cita(resultado, forzada)
+        if sugerida:
             cuerpo_directo: dict[str, Any] = {
                 "sessionId": session_id, "reply": sugerida, "model": "directo",
                 "finishReason": "stop", "truncated": truncated,
@@ -853,11 +1040,18 @@ async def chat(request: Request):
     ui_payload: dict[str, Any] | None = None
     herramientas_usadas: list[str] = []
     exitosas: set[str] = set()
+    catalog_results: list[dict] = []
+    cita_resultado: tuple | None = None
     data: dict[str, Any] = {}
     choice: dict[str, Any] = {}
     reply = ""
 
     for iteracion in range(TOOLS_MAX_ITER + 1):
+        if iteracion == TOOLS_MAX_ITER:
+            payload.pop("tools", None)
+            payload.pop("tool_choice", None)
+            payload["messages"].append({"role": "system", "content":
+                "No consultes más herramientas. Responde con los datos ya obtenidos."})
         try:
             resp = await http.post(
                 f"{LITELLM_BASE_URL}/chat/completions",
@@ -890,14 +1084,7 @@ async def chat(request: Request):
         if iteracion >= TOOLS_MAX_ITER:
             log.warning("tope de %s iteraciones alcanzado (sesion %s)",
                         TOOLS_MAX_ITER, session_id)
-            payload.pop("tools", None)
-            payload.pop("tool_choice", None)
-            payload["messages"].append({
-                "role": "system",
-                "content": ("No consultes mas herramientas. Responde al usuario con la "
-                            "informacion que ya tienes, o dile que no has podido obtenerla."),
-            })
-            continue
+            break
 
         payload["messages"].append(mensaje)
 
@@ -940,11 +1127,24 @@ async def chat(request: Request):
                     continue
 
             th = time.monotonic()
-            resultado, estado = await tools.ejecutar(nombre, argumentos)
+            no_gestionar = nombre == "gestionar_cita" and argumentos.get("accion") in ("cancelar", "reagendar") and re.search(r"\bno\s+(?:quiero\s+)?(?:cancel\w*|reagend\w*|cambi\w*|muev\w*)", _sin_tildes(message))
+            if no_gestionar or (nombre in ("consultar_disponibilidad", "crear_cita") and rechaza_cita(message)):
+                resultado, estado = {"error": "cita_rechazada", "detalle": "El usuario no quiere una cita. No abras la agenda."}, "rechazada"
+            elif nombre == "consultar_disponibilidad" and pide_cita(message):
+                if parametros_cita is None:
+                    resultado, estado = {"error": "fecha_ambigua", "detalle": "Pide una fecha y hora exactas antes de consultar."}, "rechazada"
+                else:
+                    resultado, estado = await tools.ejecutar(nombre, parametros_cita)
+            else:
+                resultado, estado = await tools.ejecutar(nombre, argumentos)
             ms = int((time.monotonic() - th) * 1000)
             herramientas_usadas.append(nombre)
             if estado == "ok" and not (isinstance(resultado, dict) and resultado.get("error")):
                 exitosas.add(nombre)
+                if nombre in ("buscar_catalogo", "ficha_item"):
+                    catalog_results.append(resultado)
+                if nombre == "crear_cita" or (nombre == "gestionar_cita" and argumentos.get("accion") in ("cancelar", "reagendar")):
+                    cita_resultado = nombre, resultado
             await log_tool_call(request_id, session_id, iteracion, nombre,
                                 {k: v for k, v in argumentos.items() if k != "_sesion"},
                                 estado, ms,
@@ -1053,6 +1253,36 @@ async def chat(request: Request):
                         session_id, request_id, {"reply_original": reply[:500]})
         reply = reemplazo
 
+    # El modelo puede omitir la consulta o inventar un color/precio incluso con
+    # instrucciones explícitas. Los hechos del catálogo se renderizan desde SQL.
+    asks_catalog = bool(re.search(r"\b(tienen|venden|disponib\w*|precio\w*|cuesta\w*|stock|inventario|colores?|cuantos|cuantas)\b", _sin_tildes(message)))
+    politica_consultada = "consultar_politica" in exitosas and not catalog_results and catalog_filters(message) is None
+    if (catalog_claim(reply) and not politica_consultada) or (asks_catalog and not re.search(r"\b(cita|garantia|financiamiento|entrega)\b", _sin_tildes(message))):
+        if catalog_results:
+            reply = catalog_answer(catalog_results[-1], message)
+            ui_payload = catalog_results[-1].get("ui")
+        else:
+            filtros = catalog_filters(message)
+            if filtros is not None and "catalogo" in tools.registry.dominios_activos():
+                th = time.monotonic()
+                resultado, estado = await tools.ejecutar("buscar_catalogo", filtros)
+                await log_tool_call(request_id, session_id, TOOLS_MAX_ITER + 1,
+                    "buscar_catalogo", filtros, estado, int((time.monotonic()-th)*1000),
+                    None if estado == "ok" else str(resultado.get("error")))
+                herramientas_usadas.append("buscar_catalogo")
+                if estado == "ok" and not resultado.get("error"):
+                    reply = catalog_answer(resultado, message)
+                    ui_payload = resultado.get("ui")
+                else:
+                    reply = "Ahora mismo no puedo confirmar el catálogo. Inténtalo más tarde."
+                    ui_payload = None
+            else:
+                reply = "Para confirmar disponibilidad, colores o precios necesito consultar el catálogo. ¿Qué modelo y versión te interesan?"
+                ui_payload = None
+
+    if cita_resultado:
+        reply = respuesta_cita(cita_resultado[1], cita_resultado[0])
+        ui_payload = None
     latency_ms = int((time.monotonic() - t0) * 1000)
     usage = data.get("usage") or {}
     # El modelo REAL que contesto, no el que se pidio: es lo que delata un fallback.

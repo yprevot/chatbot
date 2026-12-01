@@ -56,6 +56,7 @@ services:
       CHATBOT_DB_NAME: ${CHATBOT_DB_NAME}
       CHATBOT_DB_USER: ${CHATBOT_DB_USER}
       CHATBOT_DB_PASSWORD: ${CHATBOT_DB_PASSWORD}
+      CHAT_RO_PASSWORD: ${CHAT_RO_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./services/postgres/initdb:/docker-entrypoint-initdb.d:ro
@@ -138,6 +139,10 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL}
       OLLAMA_FAST_MODEL: ${OLLAMA_FAST_MODEL}
+      OLLAMA_CHAT_MODEL_ID: ollama_chat/${OLLAMA_CHAT_MODEL}
+      OLLAMA_FAST_MODEL_ID: ollama_chat/${OLLAMA_FAST_MODEL}
+      OLLAMA_ALT_MODEL_ID: ollama_chat/${OLLAMA_ALT_MODEL:-hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M}
+      OLLAMA_EMBED_MODEL_ID: ollama/${OLLAMA_EMBED_MODEL:-nomic-embed-text}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -198,6 +203,9 @@ services:
       LITELLM_KEY: ${LITELLM_KEY_ORCHESTRATOR:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       CHAT_MODEL: chat-default
+      LLM_PROFILE: ${LLM_PROFILE}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL}
       CHAT_SYSTEM_PROMPT: ${CHAT_SYSTEM_PROMPT}
       CHAT_HISTORY_TURNS: ${CHAT_HISTORY_TURNS}
       CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS}
@@ -428,6 +436,19 @@ services:
         limits:
           memory: 384m
 
+  # Mismo orquestador, agenda aislada: permite probar reservas desde el chat.
+  orchestrator-test:
+    extends:
+      service: orchestrator
+    container_name: ${COMPOSE_PROJECT_NAME:-chatbot}-orchestrator-test
+    profiles: ["test"]
+    restart: "no"
+    environment:
+      APPOINTMENTS_URL: http://appointments-test:8091
+    depends_on:
+      appointments-test:
+        condition: service_healthy
+
   # Politicas / RAG (Fase 16). Unico dominio donde la busqueda semantica aplica.
   policies:
     build:
@@ -563,6 +584,7 @@ services:
       # NO es ${APPOINTMENTS_URL}: las pruebas de la agenda agendan de verdad y
       # tienen que hacerlo contra su propia base. Ver appointments-test.
       APPOINTMENTS_URL: http://appointments-test:8091
+      ORCHESTRATOR_TEST_URL: http://orchestrator-test:8080
       # Catalogo de pruebas con el vertical de barberia (ver test_vertical.py).
       CATALOGO_TEST_URL: http://catalogo-test:8090
       POLICIES_URL: ${POLICIES_URL}
@@ -580,6 +602,8 @@ services:
       appointments-test:
         condition: service_healthy
       catalogo-test:
+        condition: service_healthy
+      orchestrator-test:
         condition: service_healthy
     deploy:
       resources:

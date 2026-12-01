@@ -23,7 +23,11 @@ RO_PW="$(env_get CHAT_RO_PASSWORD || echo cambiar-esto)"
 # y eso el dueño de la base no puede hacerlo. La contraseña entra como ajuste de
 # sesion para que no viaje dentro del fichero, que si esta en el repositorio.
 if dc exec -T postgres psql -v ON_ERROR_STOP=1 -U "$(env_get POSTGRES_USER)" -d "$DB" \
-     -c "SET app.chat_ro_password = '${RO_PW}'" -f /schema/schema.sql; then
+     -v ro_password="$RO_PW" -v app_user="$USER" -f - -f /schema/schema.sql <<'SQL'
+SELECT set_config('app.chat_ro_password', :'ro_password', false) IS NOT NULL;
+SELECT set_config('app.chatbot_user', :'app_user', false) IS NOT NULL;
+SQL
+then
   echo "[migrate] OK"
 else
   echo "[migrate] FALLO al aplicar el esquema"; exit 1
@@ -31,8 +35,11 @@ fi
 
 # La contraseña se fija siempre, no solo al crear el rol: rotarla en .env y volver
 # a migrar tiene que bastar.
-dc exec -T postgres psql -q -U "$(env_get POSTGRES_USER)" -d "$DB" \
-  -c "ALTER ROLE chat_ro WITH PASSWORD '${RO_PW}'" >/dev/null 2>&1 || true
+dc exec -T postgres psql -v ON_ERROR_STOP=1 -q -U "$(env_get POSTGRES_USER)" -d "$DB" \
+  -v ro_password="$RO_PW" -f - >/dev/null <<'SQL'
+SELECT format('ALTER ROLE chat_ro WITH PASSWORD %L', :'ro_password') \gexec
+SQL
+[ $? -eq 0 ] || exit 1
 
 echo "[migrate] objetos en '${DB}':"
 dc exec -T postgres psql -U "$USER" -d "$DB" -c "\dt" -c "\dv"

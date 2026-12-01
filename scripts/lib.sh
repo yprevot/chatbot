@@ -3,6 +3,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+ENV_FILE="${CHATBOT_ENV_FILE:-.env}"
 
 C_OK=$'\033[32m'; C_BAD=$'\033[31m'; C_WARN=$'\033[33m'; C_DIM=$'\033[2m'; C_OFF=$'\033[0m'
 PASS=0; FAIL=0; WARN=0
@@ -17,7 +18,7 @@ head_() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 # Descarta el comentario en linea (igual que hace Compose) y los espacios sobrantes,
 # para que  OLLAMA_MODE=host   # host | container  devuelva exactamente "host".
 env_get() {
-  local k="$1" f="${2:-.env}" v
+  local k="$1" f="${2:-$ENV_FILE}" v
   [ -f "$f" ] || return 1
   v="$(sed -n "s/^${k}=//p" "$f" | head -1)"
   [ -n "$v" ] || return 1
@@ -34,7 +35,7 @@ env_get() {
 # Reescribe UNA variable del .env en su sitio (crea la linea si no existe).
 # sed portable entre macOS (BSD) y Linux.
 env_set() {
-  local k="$1" v="$2" f="${3:-.env}"
+  local k="$1" v="$2" f="${3:-$ENV_FILE}"
   [ -f "$f" ] || return 1
   if grep -q "^${k}=" "$f"; then
     if sed --version >/dev/null 2>&1; then sed -i    "s|^${k}=.*|${k}=${v}|" "$f"
@@ -45,10 +46,10 @@ env_set() {
 }
 
 require_env() {
-  [ -f .env ] || { echo "ERROR: falta .env. Ejecuta: cp .env.example .env"; exit 1; }
+  [ -f "$ENV_FILE" ] || { echo "ERROR: falta $ENV_FILE"; exit 1; }
 }
 
-dc() { docker compose --env-file .env "$@"; }
+dc() { docker compose --env-file "$ENV_FILE" "$@"; }
 
 # Espera a que un servicio de compose quede healthy (o running si no tiene healthcheck)
 wait_healthy() {

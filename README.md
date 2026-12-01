@@ -1,14 +1,14 @@
 
 Un chatbot que se incrusta en **cualquier página web con una sola etiqueta `<script>`**,
-entre un **modelo local en Ollama** y **cualquier proveedor de nube** sin tocar el workflow
+entre un **modelo local en Ollama** y **cualquier proveedor de nube** sin cambiar el orquestador
 ni el widget.
 
 Todo corre en Docker Compose sobre OrbStack. Punto de entrada público: **`localhost:8011`**.
 
-```
-              │                                  └──▶ Anthropic · Gemini · OpenAI · OpenRouter
-              ├─▶ demo-site (página de prueba)
-              └─▶ /widget/chat-widget.js
+```text
+navegador → nginx :8011 → FastAPI → LiteLLM → Ollama / proveedores de nube
+               ├─ /               demo-site
+               └─ /widget/        chat-widget.js
 ```
 
 ---
@@ -19,8 +19,10 @@ Todo corre en Docker Compose sobre OrbStack. Punto de entrada público: **`local
 bash scripts/bootstrap.sh
 ```
 
-Hace todo: comprueba el entorno, levanta los servicios, espera a que estén sanos, descarga
-en `logs/bootstrap-report.txt`. Es idempotente: puedes repetirlo las veces que haga falta.
+Comprueba el entorno, construye el widget, levanta los servicios, aplica los esquemas,
+descarga los modelos locales, verifica las claves y prepara el perfil de agencia si está
+activo. Termina con una prueba de humo y guarda el reporte en `logs/bootstrap-report.txt`.
+Puedes repetirlo conservando el catálogo existente.
 
 Cuando termine:
 
@@ -39,8 +41,8 @@ Cuando termine:
    launchctl setenv OLLAMA_HOST "0.0.0.0:11434"   # para que los contenedores lo alcancen
    brew services start ollama
    ```
-3. El `.env` ya existe con secretos generados. Revísalo si quieres cambiar el puerto,
-   el modelo o los orígenes permitidos.
+3. Ejecuta `bash scripts/ci-env.sh` para crear `.env` con secretos si aún no existe.
+   Revisa los puertos, modelos y orígenes permitidos.
 
 ---
 
@@ -61,7 +63,8 @@ make pull-models      # descarga los modelos de Ollama
 
 ## Los dos escenarios de inteligencia
 
-proveedor. Cambiar de escenario es una línea en `.env` y recrear un contenedor:
+El gateway mantiene los mismos nombres públicos para ambos escenarios.
+Cambiar de escenario actualiza `.env` y recrea el gateway:
 
 ```bash
 make switch-cloud     # LLM_PROFILE=cloud → config.cloud.yaml
@@ -70,9 +73,9 @@ make switch-local     # LLM_PROFILE=local → config.local.yaml
 
 | Nombre público | Escenario `local` | Escenario `cloud` |
 |---|---|---|
-| `chat-default` | `qwen2.5:7b-instruct` | `CLOUD_CHAT_MODEL` del `.env` |
-| `chat-fast` | `qwen2.5:3b-instruct` | `CLOUD_FAST_MODEL` |
-| `chat-smart` | `qwen2.5:7b-instruct` | `CLOUD_SMART_MODEL` |
+| `chat-default` | `OLLAMA_CHAT_MODEL` (por defecto 7B) | `CLOUD_CHAT_MODEL` del `.env` |
+| `chat-fast` | `OLLAMA_FAST_MODEL` (por defecto 3B) | `CLOUD_FAST_MODEL` |
+| `chat-smart` | `OLLAMA_CHAT_MODEL` | `CLOUD_SMART_MODEL` |
 
 Además, **ambos perfiles** registran comodines (`anthropic/*`, `gemini/*`, `openai/*`,
 `openrouter/*`, `ollama_chat/*`), así que puedes pedir un modelo concreto por petición sin
@@ -84,7 +87,7 @@ reiniciar nada, y hay *fallback* automático nube↔local si el proveedor activo
 ## El bloque de la agencia
 
 Tres dominios en contenedores separados, que el chatbot consulta como herramientas.
-No se levantan con `make up`: viven en el perfil `agencia`.
+Se levantan cuando `agencia` está incluido en `COMPOSE_PROFILES`. El bootstrap lo detecta.
 
 ```bash
 make agencia-up        # inventario + citas + políticas (y su base)
@@ -95,7 +98,7 @@ make agencia-down      # párralos y observa cómo degrada el chat
 
 | Dominio | Qué resuelve | Cómo |
 |---|---|---|
-| `inventory` | Qué unidades hay, de qué color y a qué precio | SQL. **No** usa RAG: 18 combinaciones no son un corpus |
+| `catalogo` | Qué unidades hay, de qué color y a qué precio | SQL. **No** usa RAG: 18 combinaciones no son un corpus |
 | `appointments` | Agendar, cancelar y reagendar | Huecos calculados; el doble-booking lo impide Postgres |
 | `policies` | Garantía, financiamiento, entregas | RAG con pgvector. El único sitio donde aplica |
 
@@ -116,7 +119,8 @@ detrás del edge: escucha solo en loopback y pide contraseña.
 ## Ver qué está pasando
 
 ```bash
-make test                   # batería completa en contenedor (45 pruebas)
+make test                   # batería completa contra el stack
+make test-unit              # guardas con gateway adversario (sin escribir en la agenda)
 make test-security          # solo las regresiones de seguridad
 make chats                  # últimas conversaciones
 make chat SID=<session_id>  # una conversación con sus latencias
@@ -176,3 +180,30 @@ services/postgres/initdb/     creación de bases y roles
 services/postgres/schema.sql  esquema del chat (initdb + make migrate)
 scripts/                      bootstrap, smoke, parity, console, switch…
 ```
+
+## Estabilización de octubre de 2026
+
+El bootstrap aplica los esquemas y conserva un catálogo existente; para cargar
+solo datos iniciales usa `bash scripts/agencia-seed.sh --inicializar`.
+`make agencia-seed` sigue siendo una recarga explícita con copia previa.
+
+`make smoke` comprueba el perfil actual sin cambiar de proveedor. La comprobación
+con cambio de perfil es opcional: `SMOKE_SWITCH_PROFILE=true make smoke`.
+
+`/healthz` del edge exige PostgreSQL y autenticación válida en el gateway. En perfil
+local también comprueba que Ollama responda y tenga instalado el modelo principal;
+no genera respuestas de prueba en cada sonda.
+
+La retención se ejecuta con `make retencion ARGS=--simular` para revisar y
+`make retencion` para aplicar. Incluye mensajes, fichas de conversaciones sin
+mensajes restantes, errores, herramientas, citas antiguas, auditoría, intentos de
+entrada y sesiones vencidas. Los plazos están en `.env.example`; cero desactiva
+la purga de ese dominio. Se hace respaldo antes de borrar. El mantenimiento
+se programa externamente; los respaldos cifrados tienen su propia conservación.
+
+Al reindexar políticas se retiran también los fragmentos de un corpus vacío.
+Los fragmentos retirados se copian a `ingesta_respaldos` en la misma transacción.
+
+El catálogo y la agenda admiten otros negocios, pero la conversación sigue
+configurada para la agencia Volkswagen. Las duraciones diferentes por servicio
+continúan siendo una ampliación pendiente; la agenda actual usa duración por día.

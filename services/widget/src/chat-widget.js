@@ -602,9 +602,9 @@
   }
 
   // ── Arranque ──────────────────────────────────────────────────────────────
+  var mounted = false;
   document.addEventListener('DOMContentLoaded', mount);
   if (document.readyState !== 'loading') mount();
-  var mounted = false;
   function mount() {
     if (mounted) return;
     mounted = true;

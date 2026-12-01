@@ -39,6 +39,11 @@ echo "[initdb] aplicando esquema del chat en '${CHATBOT_DB_NAME}'"
 # duplicado entre initdb y scripts/migrate.sh. Sin --host: durante initdb el servidor
 # escucha solo en el socket Unix y una conexion TCP a 127.0.0.1 seria rechazada.
 psql -v ON_ERROR_STOP=1 \
-  --username "${CHATBOT_DB_USER}" --dbname "${CHATBOT_DB_NAME}" -f /schema/schema.sql
+  --username "${POSTGRES_USER}" --dbname "${CHATBOT_DB_NAME}" \
+  -v ro_password="${CHAT_RO_PASSWORD}" -v app_user="${CHATBOT_DB_USER}" \
+  -f - -f /schema/schema.sql <<'SQL'
+SELECT set_config('app.chat_ro_password', :'ro_password', false) IS NOT NULL;
+SELECT set_config('app.chatbot_user', :'app_user', false) IS NOT NULL;
+SQL
 
 echo "[initdb] listo"
