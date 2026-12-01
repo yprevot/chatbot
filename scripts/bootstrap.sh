@@ -44,6 +44,7 @@ bash scripts/gen-origins.sh || fatal "no se pudieron generar los orígenes"
 # existir ANTES de levantar nginx: un bind mount a un fichero que no
 # esta hace que Docker cree un directorio en su lugar.
 bash scripts/gen-tls.sh || fatal "no se pudo generar TLS"
+python3 scripts/gen-llm-config.py || fatal "no se pudo generar la configuracion de LiteLLM"
 bash scripts/build-widget.sh || fatal "no se pudo generar el widget"
 
 # ── 3. Validacion de la configuracion de Compose ────────────────────────────

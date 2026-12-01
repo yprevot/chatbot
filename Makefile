@@ -10,7 +10,7 @@ COMPOSE_OLLAMA := docker compose --env-file .env -f docker-compose.yml -f docker
         switch-local switch-cloud smoke bootstrap backup restore \
         migrate chats chat errors trace logs-ui test test-fast test-security \
         test-db test-widget gateway-keys pin-images retencion restore-verificar \
-        medir-herramientas gasto iconos \
+        medir-herramientas gasto iconos gen-llm llm-cadenas llm-check \
         agencia-up agencia-down agencia-seed ingest-politicas panel \
         widget-build config clean
 
@@ -21,10 +21,10 @@ help: ## Muestra esta ayuda
 preflight: ## Verifica el entorno (Docker, puertos, Ollama)
 	@bash scripts/preflight.sh
 
-up: ## Levanta el stack (Ollama nativo en el host)
+up: gen-llm ## Levanta el stack (Ollama nativo en el host)
 	$(COMPOSE) up -d
 
-up-ollama: ## Levanta el stack con Ollama en contenedor
+up-ollama: gen-llm ## Levanta el stack con Ollama en contenedor
 	$(COMPOSE_OLLAMA) up -d
 
 down: ## Detiene el stack (conserva los volumenes)
@@ -35,7 +35,7 @@ down-hard: ## Detiene el stack y BORRA los volumenes (respalda antes)
 	$(COMPOSE) down -v
 	@echo "[down-hard] volúmenes borrados. El respaldo previo está en backups/."
 
-restart: ## Reinicia todos los servicios
+restart: gen-llm ## Reinicia todos los servicios
 	$(COMPOSE) restart
 
 logs: ## Sigue los logs de todos los servicios
@@ -49,6 +49,15 @@ config: ## Valida y muestra la configuracion resuelta de Compose
 
 pull-models: ## Descarga los modelos en Ollama
 	@bash scripts/pull-models.sh
+
+gen-llm: ## Regenera la config de LiteLLM (cadenas de proveedores) desde providers.json + .env
+	@python3 scripts/gen-llm-config.py
+
+llm-cadenas: ## Muestra la cadena de proveedores de cada alias (sin tocar nada)
+	@python3 scripts/gen-llm-config.py --listar
+
+llm-check: ## Sondea cada proveedor de las cadenas, sin cache: ok/fallo, latencia, coste
+	@bash scripts/llm-check.sh
 
 switch-local: ## Cambia al escenario LOCAL (Ollama)
 	@bash scripts/switch-profile.sh local
@@ -157,8 +166,9 @@ clean: ## Borra los logs locales (NO toca backups/)
 	@echo "[clean] logs borrados. backups/ no se toca: ver regla 11 de docs/PLAN.md."
 
 .PHONY: test-scripts
-test-scripts: ## Regresiones de los scripts de shell (gateway de mentira, sin tocar el stack)
+test-scripts: ## Regresiones de los scripts (gateway de mentira y generador de cadenas; sin tocar el stack)
 	@bash scripts/tests/gateway-keys.test.sh
+	@python3 scripts/tests/test_gen_llm_config.py
 
 .PHONY: test-unit
 test-unit: ## Guardas del servidor con gateway adversario (sin datos reales)

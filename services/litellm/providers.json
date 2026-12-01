@@ -1,0 +1,35 @@
+{
+  "_nota": "Catalogo de proveedores del gateway. SIN SECRETOS: solo el NOMBRE de la variable donde vive cada clave. Lo lee scripts/gen-llm-config.py para generar services/litellm/config.generated.yaml. Para anadir un proveedor: una entrada nueva aqui, su clave en .env y su nombre en LLM_CHAIN_*. Los ids de modelo se pueden sobreescribir en .env con las variables de 'modelos_env'.",
+
+  "proveedores": {
+
+    "openai": {
+      "tipo": "nube",
+      "clave_env": "OPENAI_API_KEY",
+      "_datos": "La API de OpenAI no entrena con los prompts por defecto.",
+      "datos": "no-entrena",
+      "prefijo": "openai/",
+      "modelos": {"fast": "gpt-4.1-nano", "default": "gpt-4.1-mini", "smart": "gpt-4.1"},
+      "modelos_env": {"fast": "OPENAI_FAST_MODEL", "default": "OPENAI_CHAT_MODEL", "smart": "OPENAI_SMART_MODEL"},
+      "params": {}
+    },
+
+    "openrouter": {
+      "tipo": "nube",
+      "clave_env": "OPENROUTER_API_KEY",
+      "_datos": "Segun el modelo: los ':free' suelen exigir permitir el uso de los prompts para entrenar (C-j). Los de pago: sin garantia comprobada.",
+      "datos": "segun-modelo",
+      "prefijo": "",
+      "modelos": {},
+      "modelos_env": {"fast": "CLOUD_FAST_MODEL", "default": "CLOUD_CHAT_MODEL", "smart": "CLOUD_SMART_MODEL"},
+      "_params": "Los modelos :free elegidos son de razonamiento: sin esto devuelven contenido vacio o vuelcan su razonamiento en la respuesta (medido el 2026-09-11).",
+      "params": {"reasoning": {"enabled": false}}
+    },
+
+    "local": {
+      "tipo": "local",
+      "_datos": "Ollama en el host: los datos no salen de la maquina.",
+      "datos": "local"
+    }
+  }
+}

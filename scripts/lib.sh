@@ -49,7 +49,15 @@ require_env() {
   [ -f "$ENV_FILE" ] || { echo "ERROR: falta $ENV_FILE"; exit 1; }
 }
 
-dc() { docker compose --env-file "$ENV_FILE" "$@"; }
+# litellm monta services/litellm/config.generated.yaml, que sale del .env: tiene
+# que estar al dia ANTES de cualquier up/restart (si no, arranca con la cadena
+# de ayer). Un fallo del generador corta la operacion en vez de arrancar a medias.
+dc() {
+  case "${1:-}" in
+    up|restart|create|run) python3 scripts/gen-llm-config.py -q --env "$ENV_FILE" || return 1 ;;
+  esac
+  docker compose --env-file "$ENV_FILE" "$@"
+}
 
 # Espera a que un servicio de compose quede healthy (o running si no tiene healthcheck)
 wait_healthy() {

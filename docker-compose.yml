@@ -124,7 +124,7 @@ services:
     networks: [chatnet]
     command:
       - "--config"
-      - "/app/config/config.${LLM_PROFILE}.yaml"
+      - "/app/config/config.generated.yaml"
       - "--port"
       - "${LITELLM_PORT}"
     environment:
@@ -149,9 +149,6 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       OR_SITE_URL: ${OPENROUTER_SITE_URL}
       OR_APP_NAME: ${OPENROUTER_APP_NAME}
-      CLOUD_CHAT_MODEL: ${CLOUD_CHAT_MODEL}
-      CLOUD_FAST_MODEL: ${CLOUD_FAST_MODEL}
-      CLOUD_SMART_MODEL: ${CLOUD_SMART_MODEL}
       TZ: ${TZ}
     volumes:
       - ./services/litellm:/app/config:ro

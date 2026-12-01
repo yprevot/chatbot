@@ -26,8 +26,11 @@ if [ "$target" = "cloud" ]; then
   [ "${found:-0}" = "1" ] || echo "[switch] AVISO: no hay ninguna API key de nube en .env; el gateway caera al modelo local por fallback."
 fi
 
+echo "[switch] cadenas resueltas:"
+python3 scripts/gen-llm-config.py --listar 2>&1 | sed 's/^/  /'
+
 echo "[switch] recreando litellm…"
 dc up -d --force-recreate litellm
-sleep 4
+wait_healthy litellm 120 || echo "[switch] AVISO: litellm aun no reporta healthy; revisa: docker compose logs litellm"
 dc ps litellm
-echo "[switch] listo. Verifica con: bash scripts/smoke-test.sh"
+echo "[switch] listo. Verifica con: make llm-check && bash scripts/smoke-test.sh"

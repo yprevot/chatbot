@@ -43,10 +43,10 @@ chat-smart     -> openrouter/anthropic/claude-opus-4.1
 ```
 
 **Ojo con una respuesta que engaña.** Si pides `chat-default` en perfil `cloud` **sin** haber
-puesto `OPENROUTER_API_KEY` en `.env`, la llamada **responde igualmente** — pero el campo
-`model` del JSON dice `ollama_chat/qwen2.5:7b-instruct`. No es un fallo del perfil: es el
-`fallbacks: chat-default: ["local-qwen"]` de `config.cloud.yaml` haciendo su trabajo. Para
-saber qué modelo contestó de verdad, mira siempre el campo `model` de la respuesta.
+puesto ninguna clave de nube válida en `.env`, la llamada **responde igualmente** — pero el campo
+`model` del JSON dice `ollama_chat/qwen2.5:7b-instruct`. No es un fallo del perfil: el generador
+omite los proveedores sin clave y deja el `fallbacks` apuntando al modelo local (`local-qwen`). Para
+saber qué modelo contestó de verdad, mira siempre el campo `model` de la respuesta o ejecuta `make llm-check`.
 
 ---
 
@@ -54,10 +54,10 @@ saber qué modelo contestó de verdad, mira siempre el campo `model` de la respu
 
 ### Añadir un proveedor o un modelo nuevo
 
-1. Añade la API key a `.env` **y** al bloque `environment:` del servicio `litellm` en `docker-compose.yml`.
-2. Añade la entrada al `model_list` de **ambos** `services/litellm/config.*.yaml`.
-3. `docker compose up -d --force-recreate litellm`
-4. Comprueba: `curl -s localhost:4000/v1/models -H "Authorization: Bearer $MK" | jq -r '.data[].id'`
+1. Añade la API key a `.env` **y** asegúrate de que está en `environment:` del servicio `litellm` en `docker-compose.yml`.
+2. Añade el proveedor en `services/litellm/providers.json` (clave `clave_env`, `datos`, `modelos` / `modelos_env`) e inclúyelo en `LLM_CHAIN_*` en `.env`.
+3. `make gen-llm && docker compose --env-file .env up -d --force-recreate litellm`
+4. Comprueba: `make llm-cadenas` y `make llm-check` (o `curl -s localhost:4000/v1/models -H "Authorization: Bearer $MK" | jq -r '.data[].id'`).
 
 
 ### Permitir que el widget se cargue desde otro dominio
@@ -74,8 +74,7 @@ No hay que abrir el editor.
 
 ### Cambiar el modelo local
 
-`OLLAMA_CHAT_MODEL` en `.env`, `make pull-models`, y actualiza el id en
-`services/litellm/config.local.yaml`. Luego recrea `litellm`.
+`OLLAMA_CHAT_MODEL` en `.env`, `make pull-models`, `make gen-llm` y recrea `litellm` (`docker compose --env-file .env up -d --force-recreate litellm`).
 
 ### Rotar la clave del gateway
 

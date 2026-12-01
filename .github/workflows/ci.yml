@@ -36,6 +36,9 @@ jobs:
       - name: Regresiones de los scripts de shell
         run: bash scripts/tests/gateway-keys.test.sh
 
+      - name: Generador de cadenas de proveedores (sin red)
+        run: python3 scripts/tests/test_gen_llm_config.py
+
       - name: Sintaxis de los servicios Python
         run: |
           python3 -m compileall -q services/*/app.py services/orchestrator/tools/ \
@@ -161,6 +164,7 @@ jobs:
         run: |
           bash scripts/gen-origins.sh
           bash scripts/gen-tls.sh
+          python3 scripts/gen-llm-config.py
           docker compose --env-file .env -f docker-compose.yml -f docker-compose.ollama.yml \
             --profile ollama-container --profile agencia up -d --build
           echo "esperando a Ollama…"

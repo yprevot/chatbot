@@ -93,7 +93,7 @@ Cosas que ya han costado una tarde. Si algo no cuadra, mira aquí primero.
   significa que 168 corrieran en nube. Míralo con `repliegues_15min`.
 - **Los modelos `:free` elegidos son de razonamiento.** Sin
   `reasoning: {enabled: false}` uno devuelve contenido vacío y otro vuelca su
-  razonamiento en la respuesta. Está desactivado en `config.cloud.yaml`.
+  razonamiento en la respuesta. Está desactivado en `services/litellm/providers.json`.
 - **En perfil `cloud` sin clave válida, el chat responde igual.** Se repliega al
   modelo local. El campo `model` de la respuesta devuelve el alias, así que no
   sirve para distinguirlo; mira el log de `litellm` o `repliegues_15min` en

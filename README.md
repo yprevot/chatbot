@@ -64,22 +64,31 @@ make pull-models      # descarga los modelos de Ollama
 ## Los dos escenarios de inteligencia
 
 El gateway mantiene los mismos nombres públicos para ambos escenarios.
-Cambiar de escenario actualiza `.env` y recrea el gateway:
+La configuración de LiteLLM (`services/litellm/config.generated.yaml`) se genera
+automáticamente desde [`services/litellm/providers.json`](services/litellm/providers.json)
+y `.env` (`make gen-llm`). Cambiar de escenario actualiza `.env` y recrea el gateway:
 
 ```bash
-make switch-cloud     # LLM_PROFILE=cloud → config.cloud.yaml
-make switch-local     # LLM_PROFILE=local → config.local.yaml
+make switch-cloud     # LLM_PROFILE=cloud → cadenas de proveedores + fallback local
+make switch-local     # LLM_PROFILE=local → solo Ollama local
+make llm-cadenas      # muestra la cadena resuelta para cada alias
+make llm-check        # sondea cada eslabón y alias sin caché
 ```
 
-| Nombre público | Escenario `local` | Escenario `cloud` |
+| Nombre público | Escenario `local` | Escenario `cloud` (`LLM_CHAIN_*`) |
 |---|---|---|
-| `chat-default` | `OLLAMA_CHAT_MODEL` (por defecto 7B) | `CLOUD_CHAT_MODEL` del `.env` |
-| `chat-fast` | `OLLAMA_FAST_MODEL` (por defecto 3B) | `CLOUD_FAST_MODEL` |
-| `chat-smart` | `OLLAMA_CHAT_MODEL` | `CLOUD_SMART_MODEL` |
+| `chat-default` | `OLLAMA_CHAT_MODEL` (por defecto 7B) | Cadena `LLM_CHAIN_DEFAULT` (p. ej. `openai,openrouter,local`) |
+| `chat-fast` | `OLLAMA_FAST_MODEL` (por defecto 3B) | Cadena `LLM_CHAIN_FAST` |
+| `chat-smart` | `OLLAMA_CHAT_MODEL` | Cadena `LLM_CHAIN_SMART` |
 
-Además, **ambos perfiles** registran comodines (`anthropic/*`, `gemini/*`, `openai/*`,
-`openrouter/*`, `ollama_chat/*`), así que puedes pedir un modelo concreto por petición sin
-reiniciar nada, y hay *fallback* automático nube↔local si el proveedor activo falla.
+En el escenario `cloud`, cada proveedor sin clave en `.env` se omite con aviso y el
+modelo local queda siempre como último recurso. `CLOUD_DATA_POLICY=no-entrena`
+(valor por defecto en `.env.example`) excluye automáticamente modelos gratuitos que
+pueden entrenar con los prompts (`cualquiera` los habilita para demo/pruebas).
+
+Además, **todos los escenarios** registran comodines (`anthropic/*`, `gemini/*`, `openai/*`,
+`openrouter/*`, `ollama_chat/*`) para probar un modelo concreto con la master key sin
+reiniciar nada, y hay *fallback* automático nube↔nube↔local si algún eslabón falla.
 
 
 ---
@@ -173,7 +182,7 @@ docker-compose.ollama.yml     overlay opcional: Ollama en contenedor
 services/nginx/               edge: rutas, CORS, rate-limit, SSE
 services/demo-site/           página de prueba
 services/widget/              widget embebible (src → dist)
-services/litellm/             config.local.yaml · config.cloud.yaml
+services/litellm/             providers.json · config.generated.yaml (generada)
 services/admin/               panel de administración (perfil "agencia")
 services/tester/              banco de pruebas (perfil "test", bajo demanda)
 services/postgres/initdb/     creación de bases y roles

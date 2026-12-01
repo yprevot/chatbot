@@ -13,6 +13,9 @@ backups/
 .DS_Store
 ._*
 
+# Config de LiteLLM generada desde providers.json + .env (make gen-llm)
+services/litellm/config.generated.yaml
+
 # Artefactos de build del widget
 services/widget/dist/*.map
 
