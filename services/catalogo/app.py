@@ -155,12 +155,21 @@ async def catalogo():
     """La taxonomía. El orquestador la usa para construir el prompt sin duplicarla."""
     async with pool.connection() as c:
         cur = await c.execute(
-            """SELECT categoria, array_agg(nombre ORDER BY nombre) AS nombres
-               FROM catalogo_item WHERE activo GROUP BY categoria, orden ORDER BY orden""")
+            """SELECT categoria, array_agg(nombre ORDER BY orden, nombre) AS nombres
+               FROM catalogo_item WHERE activo
+               GROUP BY categoria
+               ORDER BY MIN(orden), categoria""")
         cats = await cur.fetchall()
+        cur_col = await c.execute(
+            """SELECT DISTINCT atributos->>'color' AS color
+               FROM existencias
+               WHERE atributos ? 'color' AND COALESCE(atributos->>'color', '') <> ''
+               ORDER BY 1""")
+        colores = [r["color"] for r in await cur_col.fetchall()]
     return {"vocabulario": {"item": V_ITEM, "items": V_ITEMS,
                             "categoria": V_CATEGORIA, "nombre": V_NOMBRE},
-            "categorias": cats}
+            "categorias": cats,
+            "colores": colores}
 
 
 @app.get("/items")

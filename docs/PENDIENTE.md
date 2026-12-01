@@ -188,7 +188,7 @@ necesitas. Ahora se espera a una consulta real y a que se mantenga.
 
 | Fase | Qué |
 |---|---|
-| **20** | Vocabulario y taxonomía a configuración; el prompt se genera |
+| ~~**20**~~ | ~~Vocabulario y taxonomía a configuración; el prompt se genera~~ — ✅ **2026-12-01** para una instancia por negocio (`GET /catalogo` + `BUSINESS_NAME` / `CATALOGO_NOTAS`); por cliente pasa a Fase 21 |
 | **21** | Multi-cliente: esquema por cliente, RLS, clave virtual y rate-limit por cliente |
 | **22** | Segundo vertical (barbería) sin escribir Python |
 | **23** | Sanitarios, solo agenda, con retención corta |

@@ -68,9 +68,15 @@ bash scripts/gen-origins.sh
 docker compose up -d --force-recreate nginx
 ```
 
-### Cambiar el comportamiento del asistente
+### Cambiar el comportamiento o el negocio del asistente
 
-No hay que abrir el editor.
+El orquestador carga la taxonomía, opciones, colores y vocabulario desde `GET /catalogo`
+(con caché de 60 s). Para adaptar el asistente a otro negocio (sin tocar Python):
+
+1. Carga tu catálogo y políticas en las bases (`agencia-db` / `docs/politicas/`) o usa el panel (`make panel`).
+2. Ajusta en `.env`: `VOC_ITEM`, `VOC_ITEMS`, `VOC_CATEGORIA`, `VOC_NOMBRE`, `CHAT_SYSTEM_PROMPT` y, si quieres, `BUSINESS_NAME` y `CATALOGO_NOTAS`.
+3. Si el negocio solo necesita chat + políticas (sin inventario o sin citas), quita ese dominio de `TOOLS_ENABLED` en `.env`.
+4. Recrea el servicio: `docker compose --env-file .env up -d --force-recreate orchestrator catalogo`.
 
 ### Cambiar el modelo local
 

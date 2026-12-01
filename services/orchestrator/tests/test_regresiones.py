@@ -128,4 +128,63 @@ class Ruta(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.call_args.args[1]['hora'], '12:00'); self.assertEqual(t.call_args.args[1]['dias'], 1)
         self.assertEqual(t.call_args.args[1]['desde'], app.fecha_cita('mañana')['desde'])
 
+class NegocioGenerico(unittest.IsolatedAsyncioTestCase):
+    BARBERIA = {
+        'vocabulario': {'item': 'servicio', 'items': 'servicios',
+                        'categoria': 'tipo de servicio', 'nombre': 'servicio'},
+        'categorias': [
+            {'categoria': 'Cabello', 'nombres': ['Corte clásico', 'Corte degradado']},
+            {'categoria': 'Color', 'nombres': ['Tinte completo', 'Mechas']},
+        ],
+        'colores': [],
+    }
+    def setUp(self):
+        self.ctx = ExitStack()
+        self.ctx.enter_context(patch.object(app, 'pool', Pool()))
+        self.ctx.enter_context(patch.object(app, 'redis_cli', None))
+        self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'catalogo,citas'}))
+        app.tools.catalogo.fijar_perfil(self.BARBERIA, ttl=300)
+        self.addCleanup(app.tools.catalogo.fijar_perfil, None)
+        self.addCleanup(self.ctx.close)
+    def test_prompt_y_esquemas_sin_vw(self):
+        p = app.system_prompt('abcd1234')
+        for esperado in ('Corte clásico', 'Corte degradado', 'Mechas', 'tipo de servicio'):
+            self.assertIn(esperado, p)
+        for fuga in ('Volkswagen', 'Polo', 'Tiguan', 'Touareg', 'Taos', 'agencia'):
+            self.assertNotIn(fuga, p)
+        esquemas = {e['function']['name']: e['function']['parameters'] for e in app.tools.esquemas_para()}
+        buscar_props = esquemas['buscar_catalogo']['properties']
+        self.assertIn('categoria', buscar_props)
+        self.assertIn('nombre', buscar_props)
+        self.assertEqual(buscar_props['categoria']['enum'], ['Cabello', 'Color'])
+        self.assertNotIn('color', buscar_props)
+        self.assertNotIn('modelo', buscar_props)
+        cita_props = esquemas['crear_cita']['properties']
+        self.assertIn('item', cita_props)
+        self.assertNotIn('modelo', cita_props)
+    def test_filtros_por_nombre_de_servicio_y_claim(self):
+        self.assertEqual(app.catalog_filters('¿Cuánto cuesta el corte degradado?'), {'nombre': 'Corte degradado'})
+        self.assertEqual(app.catalog_filters('Mechas hasta 800'), {'nombre': 'Mechas', 'precio_max': 800.0})
+        self.assertTrue(app.catalog_claim('Ofrecemos Corte clásico en $250'))
+    async def test_barberia_consulta_y_responde_con_guarda(self):
+        gateway = Gateway([{'content': 'El corte degradado cuesta $1.'}])
+        self.ctx.enter_context(patch.object(app, 'http', gateway))
+        result = {'respuesta_sugerida': 'Sí, tenemos Corte degradado.',
+                  'resultados': [{'categoria': 'Cabello', 'nombre': 'Corte degradado', 'precio_desde': 280}]}
+        tool = AsyncMock(return_value=(result, 'ok'))
+        self.ctx.enter_context(patch.object(app.tools, 'ejecutar', tool))
+        r = await app.chat(Request('¿Cuánto cuesta el corte degradado?'))
+        self.assertIn('$280', r['reply'])
+        self.assertNotIn('$1', r['reply'])
+        tool.assert_awaited_once_with('buscar_catalogo', {'nombre': 'Corte degradado'})
+    async def test_sin_catalogo_no_intercepta_precios(self):
+        self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'policies'}))
+        gateway = Gateway([{'content': 'La consulta general cuesta $500.'}])
+        self.ctx.enter_context(patch.object(app, 'http', gateway))
+        tool = AsyncMock(return_value=({}, 'ok'))
+        self.ctx.enter_context(patch.object(app.tools, 'ejecutar', tool))
+        r = await app.chat(Request('¿Cuánto cuesta la consulta?'))
+        self.assertEqual(r['reply'], 'La consulta general cuesta $500.')
+        self.assertNotIn('Catálogo oficial', gateway.payloads[0]['messages'][0]['content'])
+
 if __name__ == '__main__': unittest.main()

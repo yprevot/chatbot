@@ -16,10 +16,12 @@ TIMEOUT = float(os.getenv("TOOLS_TIMEOUT", "10"))
 REGISTRY: dict[str, dict[str, Any]] = {}
 
 
-def herramienta(nombre: str, dominio: str, schema: dict):
+def herramienta(nombre: str, dominio: str, schema: dict,
+                schema_fn: Callable[[], dict] | None = None):
     """Decorador que registra una herramienta y a qué dominio pertenece."""
     def deco(fn: Callable[..., Awaitable[Any]]):
-        REGISTRY[nombre] = {"dominio": dominio, "schema": schema, "handler": fn}
+        REGISTRY[nombre] = {"dominio": dominio, "schema": schema,
+                            "schema_fn": schema_fn, "handler": fn}
         return fn
     return deco
 
@@ -36,8 +38,13 @@ def dominios_activos() -> set[str]:
 def esquemas_para(dominios: set[str] | None = None) -> list[dict]:
     """Los esquemas que se le ofrecen al modelo, filtrados por dominio activo."""
     activos = dominios if dominios is not None else dominios_activos()
-    return [{"type": "function", "function": t["schema"]}
-            for t in REGISTRY.values() if t["dominio"] in activos]
+    salida = []
+    for t in REGISTRY.values():
+        if t["dominio"] not in activos:
+            continue
+        sch = t["schema_fn"]() if t.get("schema_fn") else t["schema"]
+        salida.append({"type": "function", "function": sch})
+    return salida
 
 
 # Valores que un modelo emite cuando QUIERE decir "sin valor" pero no omite el

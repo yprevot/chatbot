@@ -1,9 +1,40 @@
 """Herramientas del dominio citas (Fase 15)."""
 import os
 
+from . import catalogo as _catalogo
 from .registry import herramienta, pedir
 
 BASE = os.getenv("APPOINTMENTS_URL", "http://appointments:8091")
+
+
+def _schema_crear_cita() -> dict:
+    p = _catalogo.perfil_actual()
+    voc = p["vocabulario"]
+    vw = _catalogo.usa_claves_vw(p)
+    k_cat = "modelo" if vw else "categoria"
+    # 'nombre' ya es el nombre del cliente: en verticales genericos el detalle del
+    # catalogo viaja en 'item' para no colisionar.
+    k_item = "version" if vw else "item"
+    return {
+        "name": "crear_cita",
+        "description": (
+            "Agenda una cita. NO la llames hasta que el usuario haya confirmado explícitamente "
+            "la hora exacta y te haya dado su nombre y teléfono. Devuelve un código que el "
+            "usuario necesitará para cancelar o reagendar."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "nombre": {"type": "string"},
+                "telefono": {"type": "string"},
+                "inicio": {"type": "string",
+                           "description": "Momento exacto en ISO 8601, p. ej. 2026-09-11T10:00"},
+                k_cat: {"type": "string", "description": f"{voc['categoria'].capitalize()} de interés, si lo dijo"},
+                k_item: {"type": "string", "description": f"{voc['nombre'].capitalize()} de interés, si lo dijo"},
+            },
+            "required": ["nombre", "telefono", "inicio"],
+        },
+    }
 
 
 @herramienta("consultar_disponibilidad", "citas", {
@@ -30,29 +61,15 @@ async def consultar_disponibilidad(desde=None, dias=None, hora=None):
     return await pedir("GET", f"{BASE}/disponibilidad", params=params)
 
 
-@herramienta("crear_cita", "citas", {
-    "name": "crear_cita",
-    "description": (
-        "Agenda una cita. NO la llames hasta que el usuario haya confirmado explícitamente "
-        "la hora exacta y te haya dado su nombre y teléfono. Devuelve un código que el "
-        "usuario necesitará para cancelar o reagendar."
-    ),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "nombre": {"type": "string"},
-            "telefono": {"type": "string"},
-            "inicio": {"type": "string",
-                       "description": "Momento exacto en ISO 8601, p. ej. 2026-09-11T10:00"},
-            "modelo": {"type": "string", "description": "Modelo que quiere ver, si lo dijo"},
-            "version": {"type": "string"},
-        },
-        "required": ["nombre", "telefono", "inicio"],
-    },
-})
-async def crear_cita(nombre, telefono, inicio, modelo=None, version=None, _sesion=None):
+@herramienta("crear_cita", "citas", _schema_crear_cita(), schema_fn=_schema_crear_cita)
+async def crear_cita(nombre, telefono, inicio, modelo=None, version=None,
+                     categoria=None, item=None, _sesion=None):
+    # `appointments` guarda los dos campos de detalle como modelo/version
+    # independientemente del giro del negocio (Fase 22 lo generalizará).
+    cat = modelo if modelo is not None else categoria
+    nom = version if version is not None else item
     cuerpo = {"nombre": nombre, "telefono": telefono, "inicio": inicio,
-              "modelo": modelo, "version": version, "session_id": _sesion}
+              "modelo": cat, "version": nom, "session_id": _sesion}
     # Idempotencia: si el modelo reintenta, no se crean dos citas.
     clave = f"{_sesion}:{inicio}:{telefono}"
     return await pedir("POST", f"{BASE}/citas", json=cuerpo,

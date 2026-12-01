@@ -57,6 +57,8 @@ CHAT_SYSTEM_PROMPT = os.getenv("CHAT_SYSTEM_PROMPT") or (
     "Eres un asistente virtual útil, claro y conciso. "
     "Respondes en el idioma del usuario."
 )
+BUSINESS_NAME = os.getenv("BUSINESS_NAME", "").strip()
+CATALOGO_NOTAS = os.getenv("CATALOGO_NOTAS", "").strip()
 CHAT_HISTORY_TURNS = int(os.getenv("CHAT_HISTORY_TURNS", "10"))
 CHAT_MAX_MESSAGE_CHARS = int(os.getenv("CHAT_MAX_MESSAGE_CHARS", "4000"))
 MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "120"))
@@ -149,64 +151,70 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Chatbot orchestrator", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
-# El catalogo es FIJO y pequeño (6 modelos x 3 versiones): cabe en el prompt y asi
-# el modelo no puede inventarse un "Polo Sportline". Lo que cambia —unidades,
-# precios— NUNCA va aqui: sale de las herramientas.
-CATALOGO = """
-Catálogo oficial de la agencia (Volkswagen). Estos son TODOS los modelos que existe
-la posibilidad de vender; no hay ningún otro:
+def _bloque_catalogo(perfil: dict[str, Any]) -> str:
+    """Resumen compacto del catálogo real para el prompt del sistema."""
+    voc = perfil["vocabulario"]
+    mapa = perfil["mapa"]
+    quien = f" de {BUSINESS_NAME}" if BUSINESS_NAME else ""
+    if not mapa:
+        base = (f"Catálogo oficial{quien} ({voc['items']}). Consulta siempre la "
+                "herramienta buscar_catalogo antes de afirmar disponibilidad o precios.")
+        return f"{base}\n{CATALOGO_NOTAS}" if CATALOGO_NOTAS else base
 
-  · Polo      · Jetta     · Tera     · Taos     · Tiguan     · Touareg
+    cats = list(mapa.items())
+    lineas = [
+        f"Catálogo oficial{quien} ({voc['items']}). Estas son TODAS las opciones "
+        f"registradas ({voc['categoria']} → {voc['nombre']}); no inventes ninguna:"
+    ]
+    for cat, opts in cats[:40]:
+        lineas.append(f"  · {cat}: {', '.join(opts)}" if opts else f"  · {cat}")
+    if len(cats) > 40:
+        lineas.append(f"  (y {len(cats) - 40} {voc['categoria']}s más: usa buscar_catalogo para verlas).")
+    if CATALOGO_NOTAS:
+        lineas.append("")
+        lineas.append(CATALOGO_NOTAS)
+    return "\n".join(lineas)
 
-Cada modelo se ofrece en tres versiones: Trendline, Comfortline y Highline.
 
-MUY IMPORTANTE — tres modelos se confunden con facilidad porque empiezan igual:
-  · Taos    → SUV compacto
-  · Tiguan  → SUV mediano
-  · Touareg → SUV grande, el tope de gama
-Son vehículos DISTINTOS. Si el usuario escribe algo ambiguo o mal escrito
-("toareg", "tigan", "el Ta..."), y no está claro a cuál se refiere, PREGÚNTASELO
-antes de consultar nada. No adivines: equivocarte de modelo le hace perder el
-tiempo a un cliente real.
-"""
-
-REGLAS = """
-Cómo debes trabajar:
-
-1. Los datos de inventario, precios, disponibilidad y políticas salen SIEMPRE de
-   las herramientas. Nunca los respondas de memoria ni los estimes.
-
-1b. Hablas como habla una agencia: «sí, tenemos disponibles» o «ahora mismo no
-   tenemos». Toda pregunta sobre existencias —incluida "¿cuántos tienen?"— se
-   responde consultando la herramienta y diciendo si hay o no disponibilidad.
-
-1c. Si una herramienta te devuelve "confirmar", NO sigas: pregúntale al usuario si
-   quiso decir la sugerencia («¿te refieres al Tiguan?») y espera su respuesta. No
-   corrijas por tu cuenta y no busques con el nombre corregido hasta que confirme.
-   Confundir Taos, Tiguan y Touareg le hace perder el viaje a un cliente real.
-
-1e. Si una herramienta te devuelve el campo "respuesta_sugerida", empieza tu
-   respuesta copiando esa frase tal cual. Está redactada como habla la agencia.
-   Puedes añadir detalles después, pero no la reescribas ni la contradigas.
-
-1d. Una cosa cada vez: primero resuelves la existencia, y solo cuando está
-   confirmada ofreces la cita. No mezcles las dos en la misma respuesta antes de
-   saber si hay coche.
-2. Si una herramienta devuelve un ERROR, dilo con naturalidad y sin tecnicismos.
-   Pero si devuelve datos, ÚSALOS: no digas que no puedes consultar algo que
-   acabas de consultar. Y no inventes nunca un dato para rellenar un hueco.
-3. Los precios que des son orientativos y están sujetos a confirmación en la agencia.
-4. Para agendar: en cuanto alguien diga que quiere una cita, llama YA a
-   consultar_disponibilidad SIN pedirle antes la fecha — la herramienta te devuelve
-   los próximos huecos y al usuario le aparecen como botones. Solo después de que
-   ELIJA una hora, pídele nombre y teléfono, y entonces crea la cita. Al crearla,
-   dale el código y dile que lo guarde.
-   NUNCA te inventes un código de cita. El código SOLO existe si te lo devolvió la
-   herramienta crear_cita. Si no la has llamado, no hay cita: no digas que la hay.
-5. Para cancelar o reagendar necesitas el código de la cita. Si no lo tiene, pídeselo.
-6. Responde SIEMPRE en español, breve y directo, salvo que el usuario te escriba
-   claramente en otro idioma.
-"""
+def _bloque_reglas(perfil: dict[str, Any], activos: set[str]) -> str:
+    """Reglas operativas generadas según los dominios activos y el vocabulario."""
+    voc = perfil["vocabulario"]
+    reglas = [
+        "Los datos de disponibilidad, precios, políticas y citas salen SIEMPRE de "
+        "las herramientas. Nunca respondas de memoria ni inventes datos para rellenar un hueco.",
+    ]
+    if "catalogo" in activos:
+        reglas += [
+            f"Responde como un asesor del negocio: «sí, tenemos disponibles» o «ahora mismo no tenemos». "
+            f"Toda pregunta sobre existencias, precios o {voc['items']} se contesta consultando buscar_catalogo.",
+            "Si una herramienta devuelve \"confirmar\", NO sigas: pregúntale si quiso decir "
+            "la sugerencia («¿te refieres a …?») y espera su confirmación. No adivines entre opciones parecidas.",
+            "Si una herramienta devuelve \"respuesta_sugerida\", empieza tu respuesta copiando esa frase tal cual.",
+            "Los precios que des son orientativos y están sujetos a confirmación.",
+        ]
+        if "citas" in activos:
+            reglas.append(
+                f"Una cosa cada vez: primero resuelve la disponibilidad del {voc['item']}, "
+                "y solo cuando esté confirmada ofrece agendar cita."
+            )
+    if "citas" in activos:
+        reglas += [
+            "Para agendar: en cuanto alguien pida cita, llama a consultar_disponibilidad SIN pedir "
+            "fecha antes (devuelve opciones en botones). Solo después de que elija hora, pide nombre y teléfono, "
+            "y entonces llama a crear_cita. Dale el código devuelto. NUNCA inventes un código de cita.",
+            "Para consultar, cancelar o reagendar una cita necesitas su código; si no lo tiene, pídeselo.",
+        ]
+    if "policies" in activos:
+        reglas.append(
+            "Para dudas sobre políticas, garantías, condiciones o funcionamiento del negocio, "
+            "consulta siempre consultar_politica."
+        )
+    reglas += [
+        "Si una herramienta devuelve un ERROR, dilo con naturalidad y sin tecnicismos. "
+        "Si devuelve datos, úsalos.",
+        "Responde SIEMPRE en español, breve y directo, salvo que el usuario escriba en otro idioma.",
+    ]
+    return "\n".join(["Cómo debes trabajar:"] + [f"{i}. {r}" for i, r in enumerate(reglas, 1)])
 
 
 # ── S15 · el contenido de las herramientas son DATOS, no ordenes ────────────
@@ -474,7 +482,13 @@ def accion_cita(mensaje: str, historial_usuario: list[str], sesion: str) -> tupl
         return None
     for texto in reversed(textos):
         if filtros := catalog_filters(texto):
-            args.update({k: v for k, v in filtros.items() if k in ("modelo", "version")})
+            if "modelo" in filtros or "version" in filtros:
+                args.update({k: v for k, v in filtros.items() if k in ("modelo", "version")})
+            else:
+                if "categoria" in filtros:
+                    args["categoria"] = filtros["categoria"]
+                if "nombre" in filtros:
+                    args["item"] = filtros["nombre"]
             break
     return "crear_cita", args
 
@@ -485,29 +499,87 @@ def respuesta_cita(resultado: dict, herramienta: str) -> str:
         return f"Tu cita está confirmada para {cuando}. Tu código es {resultado['codigo']}. Guárdalo para cancelar o reagendar."
     return resultado.get("nota") or resultado.get("detalle") or "No pude completar la operación. Inténtalo más tarde."
 
-def catalog_claim(texto: str) -> bool:
+
+def _terminos_catalogo(perfil: dict[str, Any]) -> list[str]:
+    voc = perfil["vocabulario"]
+    crudos = (
+        list(perfil["categorias"])
+        + list(perfil["nombres"])
+        + [voc["item"], voc["items"], voc["categoria"], voc["nombre"]]
+    )
+    vistos, salida = set(), []
+    for t in crudos:
+        norm = _sin_tildes(str(t)).strip()
+        if len(norm) >= 3 and norm not in vistos:
+            vistos.add(norm)
+            salida.append(re.escape(norm))
+    return salida
+
+
+def catalog_claim(texto: str, perfil: dict[str, Any] | None = None) -> bool:
+    p = perfil or tools.catalogo.perfil_actual()
+    if "catalogo" not in tools.registry.dominios_activos() or not p["categorias"]:
+        return False
     n = _sin_tildes(texto)
-    tema = r"\b(polo|jetta|tera|taos|tiguan|touareg|vehiculos?|coches?|autos?|sedanes?|suvs?|inventario|stock|colores?|precio|pesos|mxn)\b|\$\d"
-    hecho = r"\b(tenemos|hay|disponib\w*|cuesta\w*|precio\w*|colores?|vendemos)\b|\$\d"
+    base = [r"catalogo", r"inventario", r"stock", r"disponib\w*", r"colores?",
+            r"precio\w*", r"tarifa\w*", r"duracion", r"pesos", r"mxn"]
+    terminos = "|".join(_terminos_catalogo(p) + base)
+    tema = rf"\b(?:{terminos})\b|\$\d"
+    hecho = r"\b(tenemos|hay|disponib\w*|cuesta\w*|precio\w*|tarifa\w*|colores?|vendemos|ofrecemos|dura\w*)\b|\$\d"
     return bool(re.search(tema, n) and re.search(hecho, n))
 
 
-def catalog_filters(texto: str) -> dict | None:
+def _coincidencias(opciones: list[str], texto_norm: str) -> list[str]:
+    """Coincidencia exacta por palabra completa; las frases largas van antes para
+    que 'corte' no opaque a 'corte degradado'."""
+    ordenadas = sorted(opciones, key=lambda x: len(x), reverse=True)
+    encontradas: list[str] = []
+    spans: list[tuple[int, int]] = []
+    for op in ordenadas:
+        op_n = _sin_tildes(op).strip()
+        if not op_n:
+            continue
+        m = re.search(rf"(?<!\w){re.escape(op_n)}(?!\w)", texto_norm)
+        if not m:
+            continue
+        if any(a <= m.start() and m.end() <= b for a, b in spans):
+            continue
+        encontradas.append(op)
+        spans.append((m.start(), m.end()))
+    return encontradas
+
+
+def catalog_filters(texto: str, perfil: dict[str, Any] | None = None) -> dict | None:
     """Solo coincidencias exactas; los nombres ambiguos no se corrigen solos."""
+    p = perfil or tools.catalogo.perfil_actual()
+    if not p["categorias"]:
+        return None
     n = _sin_tildes(texto)
-    modelos = [m for m in tools.catalogo.MODELOS if re.search(rf"\b{m.lower()}\b", n)]
-    if len(modelos) != 1:
+    k_cat, k_nom = tools.catalogo.claves_parametros(p)
+    cats = _coincidencias(p["categorias"], n)
+    if len(cats) > 1:
         return None
-    filtros = {"modelo": modelos[0]}
-    versiones = [v for v in tools.catalogo.VERSIONES if re.search(rf"\b{v.lower()}\b", n)]
-    if len(versiones) > 1:
-        return None
-    if versiones:
-        filtros["version"] = versiones[0]
-    color = re.search(r"\b((?:blanco|negro|gris|azul|rojo|verde|plata|amarillo|naranja|beige|cafe)(?:\s+(?:puro|metalico|marino|oscuro|claro))?)\b", n)
-    if color:
-        filtros["color"] = color.group(1)
-    if re.search(r"\b(precio|cuesta|cuanto|vale|presupuesto|hasta|menos de|maximo)\b|\$", n):
+    filtros: dict[str, Any] = {}
+    if len(cats) == 1:
+        cat = cats[0]
+        filtros[k_cat] = cat
+        pool_noms = p["mapa"].get(cat) or p["nombres"]
+        noms = _coincidencias(pool_noms, n)
+        if len(noms) > 1:
+            return None
+        if len(noms) == 1:
+            filtros[k_nom] = noms[0]
+    else:
+        noms = _coincidencias(p["nombres"], n)
+        if len(noms) != 1:
+            return None
+        filtros[k_nom] = noms[0]
+
+    if p["colores"]:
+        color = re.search(r"\b((?:blanco|negro|gris|azul|rojo|verde|plata|amarillo|naranja|beige|cafe)(?:\s+(?:puro|metalico|marino|oscuro|claro))?)\b", n)
+        if color:
+            filtros["color"] = color.group(1)
+    if re.search(r"\b(precio|cuesta|cuanto|vale|tarifa|presupuesto|hasta|menos de|maximo)\b|\$", n):
         presupuesto = re.search(r"(?:presupuesto(?: de)?|hasta|menos de|maximo)\s*\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(\s*mil)?(?![\d,.])\b", n)
         if presupuesto:
             filtros["precio_max"] = float(presupuesto.group(1).replace(",", "")) * (1000 if presupuesto.group(2) else 1)
@@ -518,7 +590,7 @@ def catalog_filters(texto: str) -> dict | None:
 
 def catalog_answer(resultado: dict, pregunta: str) -> str:
     if resultado.get("confirmar"):
-        return f"¿Te refieres a {resultado['confirmar'].get('sugerencia', 'otro modelo')}?"
+        return f"¿Te refieres a {resultado['confirmar'].get('sugerencia', 'otra opción')}?"
     if resultado.get("ambiguo"):
         return "¿A cuál te refieres: " + ", ".join(resultado.get("candidatos", [])) + "?"
     filas = resultado.get("resultados") or []
@@ -661,11 +733,16 @@ def hoy() -> str:
             f"para convertir fechas relativas; nunca supongas otro año.")
 
 
-def system_prompt(marca: str = "") -> str:
+def system_prompt(marca: str = "", perfil: dict[str, Any] | None = None) -> str:
     """Prompt base + fecha + catálogo + reglas, solo si hay herramientas activas."""
+    activos = tools.registry.dominios_activos()
     partes = [CHAT_SYSTEM_PROMPT]
-    if tools.esquemas_para():
-        partes += [hoy(), CATALOGO, REGLAS]
+    if tools.esquemas_para(activos):
+        p = perfil or tools.catalogo.perfil_actual()
+        partes.append(hoy())
+        if "catalogo" in activos:
+            partes.append(_bloque_catalogo(p))
+        partes.append(_bloque_reglas(p, activos))
         # Solo tiene sentido si hay herramientas: sin ellas no entra texto ajeno.
         if marca:
             partes.append(REGLA_DATOS.format(marca=marca))
@@ -943,12 +1020,16 @@ async def chat(request: Request):
     texto_usuario = " ".join(
         [c for r, c in rows if r == "user" and isinstance(c, str)] + [message])
 
+    # Refresca el catálogo real (con caché TTL) antes de armar el prompt y los
+    # esquemas de herramientas para que el orquestador hable del negocio actual.
+    perfil = await tools.catalogo.cargar_catalogo()
+
     # ── Construir mensajes" ────────────────────────────────────────────
     # Marca de esta peticion para vallar los datos de las herramientas (S15).
     # Se sortea AQUI, despues de que el documento este guardado: quien lo escribio
     # no puede conocerla, y por tanto no puede cerrar la valla desde dentro.
     marca = secrets.token_hex(4)
-    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(marca)}]
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(marca, perfil)}]
     for role, content in rows:
         if role in ("user", "assistant") and isinstance(content, str):
             messages.append({"role": role, "content": content})
@@ -1255,15 +1336,18 @@ async def chat(request: Request):
 
     # El modelo puede omitir la consulta o inventar un color/precio incluso con
     # instrucciones explícitas. Los hechos del catálogo se renderizan desde SQL.
-    asks_catalog = bool(re.search(r"\b(tienen|venden|disponib\w*|precio\w*|cuesta\w*|stock|inventario|colores?|cuantos|cuantas)\b", _sin_tildes(message)))
-    politica_consultada = "consultar_politica" in exitosas and not catalog_results and catalog_filters(message) is None
-    if (catalog_claim(reply) and not politica_consultada) or (asks_catalog and not re.search(r"\b(cita|garantia|financiamiento|entrega)\b", _sin_tildes(message))):
+    asks_catalog = bool(re.search(r"\b(tienen|venden|ofrecen|disponib\w*|precio\w*|cuesta\w*|tarifa\w*|stock|inventario|colores?|cuantos|cuantas)\b", _sin_tildes(message)))
+    politica_consultada = "consultar_politica" in exitosas and not catalog_results and catalog_filters(message, perfil) is None
+    if "catalogo" in tools.registry.dominios_activos() and (
+        (catalog_claim(reply, perfil) and not politica_consultada)
+        or (asks_catalog and not re.search(r"\b(cita|garantia|financiamiento|entrega|politica\w*)\b", _sin_tildes(message)))
+    ):
         if catalog_results:
             reply = catalog_answer(catalog_results[-1], message)
             ui_payload = catalog_results[-1].get("ui")
         else:
-            filtros = catalog_filters(message)
-            if filtros is not None and "catalogo" in tools.registry.dominios_activos():
+            filtros = catalog_filters(message, perfil)
+            if filtros is not None:
                 th = time.monotonic()
                 resultado, estado = await tools.ejecutar("buscar_catalogo", filtros)
                 await log_tool_call(request_id, session_id, TOOLS_MAX_ITER + 1,
@@ -1277,7 +1361,8 @@ async def chat(request: Request):
                     reply = "Ahora mismo no puedo confirmar el catálogo. Inténtalo más tarde."
                     ui_payload = None
             else:
-                reply = "Para confirmar disponibilidad, colores o precios necesito consultar el catálogo. ¿Qué modelo y versión te interesan?"
+                voc = perfil["vocabulario"]
+                reply = f"Para confirmar disponibilidad o precios necesito consultar el catálogo. ¿Qué {voc['categoria']} o {voc['nombre']} te interesa?"
                 ui_payload = None
 
     if cita_resultado:
