@@ -145,17 +145,22 @@ class NegocioGenerico(unittest.IsolatedAsyncioTestCase):
         self.ctx.enter_context(patch.object(app, 'CHAT_SYSTEM_PROMPT', 'Eres el asistente del negocio.'))
         self.ctx.enter_context(patch.object(app, 'BUSINESS_NAME', 'Barbería Prueba'))
         self.ctx.enter_context(patch.object(app, 'CATALOGO_NOTAS', ''))
-        self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'catalogo,citas'}))
+        self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'catalogo,citas,politicas,leads'}))
         app.tools.catalogo.fijar_perfil(self.BARBERIA, ttl=300)
         self.addCleanup(app.tools.catalogo.fijar_perfil, None)
         self.addCleanup(self.ctx.close)
     def test_prompt_y_esquemas_sin_vw(self):
         p = app.system_prompt('abcd1234')
-        for esperado in ('Corte clásico', 'Corte degradado', 'Mechas', 'tipo de servicio'):
+        for esperado in ('Corte clásico', 'Corte degradado', 'Mechas', 'tipo de servicio', 'consultar_politica'):
             self.assertIn(esperado, p)
+        raw_esquemas = app.tools.esquemas_para()
+        texto_esquemas = json.dumps(raw_esquemas, ensure_ascii=False)
         for fuga in ('Volkswagen', 'Polo', 'Tiguan', 'Touareg', 'Taos', 'agencia'):
             self.assertNotIn(fuga, p)
-        esquemas = {e['function']['name']: e['function']['parameters'] for e in app.tools.esquemas_para()}
+            self.assertNotIn(fuga, texto_esquemas)
+        esquemas = {e['function']['name']: e['function']['parameters'] for e in raw_esquemas}
+        for nombre_tool in ('buscar_catalogo', 'ficha_item', 'consultar_disponibilidad', 'crear_cita', 'consultar_politica', 'registrar_contacto'):
+            self.assertIn(nombre_tool, esquemas)
         buscar_props = esquemas['buscar_catalogo']['properties']
         self.assertIn('categoria', buscar_props)
         self.assertIn('nombre', buscar_props)

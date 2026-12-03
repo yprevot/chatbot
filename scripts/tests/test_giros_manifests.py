@@ -15,7 +15,7 @@ class ManifiestosGiros(unittest.TestCase):
 
     def test_cada_manifiesto_es_completo_y_apunta_a_ficheros_reales(self):
         modos_cta = {"cita", "url", "lead", "ninguno"}
-        dominios_validos = {"catalogo", "citas", "policies", "leads"}
+        dominios_validos = {"catalogo", "citas", "politicas", "leads"}
         for mf in sorted(GIROS.glob("*/manifest.json")):
             with self.subTest(giro=mf.parent.name):
                 d = json.loads(mf.read_text(encoding="utf-8"))

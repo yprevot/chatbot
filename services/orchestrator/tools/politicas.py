@@ -9,10 +9,10 @@ BASE = os.getenv("POLICIES_URL", "http://policies:8092")
 @herramienta("consultar_politica", "politicas", {
     "name": "consultar_politica",
     "description": (
-        "Busca en las políticas oficiales de la agencia: garantía, financiamiento, "
-        "devoluciones, seguros, servicio y entrega. Úsala para cualquier pregunta sobre "
-        "condiciones o reglas. Si devuelve una lista vacía, di que no tienes esa "
-        "información — NO la inventes."
+        "Busca en los documentos y políticas oficiales del negocio: condiciones, garantías, "
+        "pagos, devoluciones, seguros, horarios, preparación o entregas. Úsala para cualquier "
+        "pregunta sobre reglas o funcionamiento. Si devuelve una lista vacía, di que no tienes "
+        "esa información — NO la inventes."
     ),
     "parameters": {
         "type": "object",

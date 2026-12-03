@@ -26,13 +26,21 @@ def herramienta(nombre: str, dominio: str, schema: dict,
     return deco
 
 
+_ALIAS_DOMINIO = {"policies": "politicas", "appointments": "citas"}
+
+
 def dominios_activos() -> set[str]:
     """
     Lee TOOLS_ENABLED en cada llamada, no al importar: así se puede apagar un
     dominio y ver la degradación sin reconstruir la imagen.
     """
     raw = os.getenv("TOOLS_ENABLED", "")
-    return {d.strip() for d in raw.split(",") if d.strip()}
+    salida = set()
+    for d in raw.split(","):
+        nombre = d.strip().lower()
+        if nombre:
+            salida.add(_ALIAS_DOMINIO.get(nombre, nombre))
+    return salida
 
 
 def esquemas_para(dominios: set[str] | None = None) -> list[dict]:

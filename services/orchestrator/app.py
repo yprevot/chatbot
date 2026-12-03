@@ -253,7 +253,7 @@ def _bloque_reglas(perfil: dict[str, Any], activos: set[str]) -> str:
             "y entonces llama a crear_cita. Dale el código devuelto. NUNCA inventes un código de cita.",
             "Para consultar, cancelar o reagendar una cita necesitas su código; si no lo tiene, pídeselo.",
         ]
-    if "policies" in activos:
+    if "politicas" in activos:
         reglas.append(
             "Para dudas sobre políticas, garantías, condiciones o funcionamiento del negocio, "
             "consulta siempre consultar_politica."

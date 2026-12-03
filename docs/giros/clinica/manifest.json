@@ -10,7 +10,7 @@
     "nombre": "servicio"
   },
   "ocultar_conteo": false,
-  "tools_enabled": "catalogo,citas,policies",
+  "tools_enabled": "catalogo,citas,politicas",
   "cta": {
     "modo": "cita",
     "titulo": "¿Deseas agendar valoración?",

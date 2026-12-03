@@ -10,7 +10,7 @@
     "nombre": "versión"
   },
   "ocultar_conteo": true,
-  "tools_enabled": "catalogo,citas,policies",
+  "tools_enabled": "catalogo,citas,politicas",
   "cta": {
     "modo": "cita",
     "titulo": "¿Quieres verlo?",

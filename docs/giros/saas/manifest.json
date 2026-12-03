@@ -10,7 +10,7 @@
     "nombre": "plan"
   },
   "ocultar_conteo": true,
-  "tools_enabled": "catalogo,policies,leads",
+  "tools_enabled": "catalogo,politicas,leads",
   "cta": {
     "modo": "url",
     "titulo": "¿Quieres probarlo sin tarjeta?",
