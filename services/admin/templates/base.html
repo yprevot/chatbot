@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{% block titulo %}Panel{% endblock %} · Agencia</title>
+<title>{% block titulo %}Panel{% endblock %} · {{ negocio_nombre }}</title>
 <!-- Mismo logo que la demo pero en el verde del panel: en la barra de pestañas
      de macOS hay que poder distinguir de un vistazo cuál es el panel y cuál el
      sitio público, y a 16 px lo único que se lee es el color. -->
@@ -22,7 +22,7 @@
 {% elif n == 'conversaciones' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z"/></svg>
 {% elif n == 'citas' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg>
 {% elif n == 'horarios' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 14h6M9 18h3"/></svg>
-{% elif n == 'inventario' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14M5 17l1.6-6.2A2 2 0 0 1 8.5 9h7a2 2 0 0 1 1.9 1.8L19 17"/><circle cx="7.5" cy="17.5" r="1.6"/><circle cx="16.5" cy="17.5" r="1.6"/></svg>
+{% elif n == 'inventario' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
 {% elif n == 'alias' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 15l2 2 3-4"/></svg>
 {% elif n == 'politicas' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
 {% elif n == 'usuarios' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -31,13 +31,13 @@
 {% endmacro %}
 
 <aside class="lat">
-  <div class="marca"><b>Agencia</b><span>Panel</span></div>
+  <div class="marca"><b>{{ negocio_nombre }}</b><span>Panel</span></div>
   <nav aria-label="Secciones del panel">
     <a href="/"{% if pagina=='panel' %} class="on" aria-current="page"{% endif %}>{{ icono('hoy') }} Hoy</a>
     <a href="/conversaciones"{% if pagina=='conversaciones' %} class="on" aria-current="page"{% endif %}>{{ icono('conversaciones') }} Conversaciones</a>
     <a href="/citas"{% if pagina=='citas' %} class="on" aria-current="page"{% endif %}>{{ icono('citas') }} Citas</a>
     <a href="/horarios"{% if pagina=='horarios' %} class="on" aria-current="page"{% endif %}>{{ icono('horarios') }} Horarios</a>
-    <a href="/inventario"{% if pagina=='inventario' %} class="on" aria-current="page"{% endif %}>{{ icono('inventario') }} Inventario</a>
+    <a href="/inventario"{% if pagina=='inventario' %} class="on" aria-current="page"{% endif %}>{{ icono('inventario') }} Catálogo</a>
     <a href="/alias"{% if pagina=='alias' %} class="on" aria-current="page"{% endif %}>{{ icono('alias') }} Nombres</a>
     <a href="/politicas"{% if pagina=='politicas' %} class="on" aria-current="page"{% endif %}>{{ icono('politicas') }} Políticas</a>
     <a href="/registro"{% if pagina=='registro' %} class="on" aria-current="page"{% endif %}>{{ icono('registro') }} Registro</a>

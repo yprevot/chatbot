@@ -168,6 +168,19 @@ SELECT c.token, c.session_id, c.email, c.nombre, c.telefono,
         ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS ultimo_mensaje
 FROM conversaciones c;
 
+-- Leads comerciales sin cita (modelos B2B, SaaS, cotizaciones, inmobiliaria).
+CREATE TABLE IF NOT EXISTS chat_leads (
+  id         BIGSERIAL PRIMARY KEY,
+  session_id TEXT,
+  nombre     TEXT NOT NULL,
+  contacto   TEXT NOT NULL,
+  interes    TEXT,
+  notas      TEXT,
+  idem_key   TEXT UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_leads_created_idx ON chat_leads (created_at DESC);
+
 -- ── Rol de solo lectura para el panel ──────────────────────────────────────
 -- El panel muestra las conversaciones, no las modifica. Darle las credenciales
 -- del dueno de la base seria regalarle escritura sin necesitarla.
@@ -185,7 +198,7 @@ DO $$ BEGIN
 END $$;
 GRANT USAGE ON SCHEMA public TO chat_ro;
 GRANT SELECT ON conversaciones, conversaciones_panel, chat_messages, chat_errors,
-                chat_sessions, chat_trace, tool_calls TO chat_ro;
+                chat_sessions, chat_trace, tool_calls, chat_leads TO chat_ro;
 
 -- El esquema lo aplica el superusuario (necesita CREATE ROLE), asi que hay que
 -- devolverle la propiedad al rol del dominio o el orquestador no podria escribir.

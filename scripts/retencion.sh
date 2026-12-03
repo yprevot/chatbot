@@ -43,6 +43,7 @@ purge postgres "$DB" "$ROLE" conversaciones ultima_at "$D_MSG" \
   "NOT EXISTS (SELECT 1 FROM chat_messages m WHERE $MENSAJES_RESTANTES)"
 purge postgres "$DB" "$ROLE" chat_errors created_at "$(env_get RETENCION_ERRORES_DIAS || echo 30)"
 purge postgres "$DB" "$ROLE" tool_calls created_at "$(env_get RETENCION_TOOLCALLS_DIAS || echo 180)"
+purge postgres "$DB" "$ROLE" chat_leads created_at "$(env_get RETENCION_LEADS_DIAS || echo "$D_MSG")"
 
 if [ -n "$(dc ps -q agencia-db)" ]; then
   CITAS_DB="$(env_get CITAS_DB_NAME)"; CITAS_ROLE="$(env_get CITAS_DB_USER)"

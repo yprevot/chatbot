@@ -173,6 +173,40 @@ def test_un_alias_se_crea_y_se_borra():
 
 
 @panel
+def test_un_alias_de_nombre_se_crea_y_se_borra():
+    """El panel debe soportar alias de servicio/versión (tipo='nombre'), no solo categoría."""
+    alias = "prueba-alias-nombre-xyz"
+    op, _ = _entrar()
+    op2 = _crudo(op)
+
+    estado, _ = _pide(op2, "/alias", "POST", origen=ADMIN,
+                      datos={"alias": alias, "modelo_id": "nombre:Highline"})
+    assert estado == 303
+    assert alias in _pide(op, "/alias")[1]
+
+    estado, _ = _pide(op2, f"/alias/{alias}/borrar", "POST", origen=ADMIN)
+    assert estado == 303
+    assert alias not in _pide(op, "/alias")[1]
+
+
+@panel
+def test_crear_y_borrar_documento_de_politica_audita_y_limpia():
+    nombre = "prueba-temporal-panel.md"
+    op, _ = _entrar()
+    op2 = _crudo(op)
+
+    try:
+        estado, _ = _pide(op2, "/politicas", "POST", origen=ADMIN,
+                          datos={"nombre_nuevo": nombre})
+        assert estado == 303
+        assert nombre in _pide(op, f"/politicas?f={nombre}")[1]
+    finally:
+        estado_del, _ = _pide(op2, f"/politicas/{nombre}/borrar", "POST", origen=ADMIN)
+        assert estado_del == 303
+    assert nombre not in _pide(op, "/politicas")[1]
+
+
+@panel
 def test_la_auditoria_registra_el_usuario_real():
     """
     Con un usuario compartido el registro era inútil: todo aparecía como «admin».

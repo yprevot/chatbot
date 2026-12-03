@@ -70,22 +70,26 @@ docker compose up -d --force-recreate nginx
 
 ### Cambiar el comportamiento o el negocio del asistente
 
-El orquestador carga la taxonomía, opciones, colores y vocabulario desde `GET /catalogo`
-(con caché de 60 s). Para cambiar entre los tres giros de ejemplo incluidos (respalda `.env` y bases antes):
+El orquestador carga la taxonomía, opciones, atributos, duraciones y CTA desde `GET /catalogo`
+(con caché de 60 s). `scripts/switch-giro.sh` descubre automáticamente todos los paquetes
+declarativos en `docs/giros/<nombre>/manifest.json` y respalda `.env` y bases antes de cambiar:
 
 ```bash
 make giro                    # lista los giros disponibles y el actual
-make giro ARGS=clinica       # Clínica Dental Sonrisa
-make giro ARGS=restaurante   # Bistró La Terraza
-make giro ARGS=agencia       # Agencia Volkswagen (por defecto; todas las pruebas)
+make giro ARGS=clinica       # Clínica Dental Sonrisa (servicios con duración variable)
+make giro ARGS=restaurante   # Bistró La Terraza (carta + doble turno comida/cena)
+make giro ARGS=saas          # Nebula CRM (planes B2B en USD, CTA externo + captura de leads, sin citas)
+make giro ARGS=agencia       # Agencia Volkswagen (por defecto; stock físico + todas las pruebas)
 ```
 
-Para adaptar el asistente a otro negocio propio (sin tocar Python):
+Para añadir un nuevo modelo de negocio (sin tocar Python):
 
-1. Carga tu catálogo y políticas en las bases (`agencia-db` / `docs/politicas/`) o usa el panel (`make panel`).
-2. Ajusta en `.env`: `VOC_ITEM`, `VOC_ITEMS`, `VOC_CATEGORIA`, `VOC_NOMBRE`, `CHAT_SYSTEM_PROMPT`, `CORPUS_DIR` y, si quieres, `BUSINESS_NAME` y `CATALOGO_NOTAS`.
-3. Si el negocio solo necesita chat + políticas (sin inventario o sin citas), quita ese dominio de `TOOLS_ENABLED` en `.env`.
-4. Recrea el servicio: `docker compose --env-file .env up -d --force-recreate orchestrator catalogo policies admin`.
+1. Crea `docs/giros/<nombre>/manifest.json` indicando `seed_catalogo`, `seed_horarios` (opcional; `null` si no usa agenda), `corpus_dir` y las variables `env` del giro:
+   - Vocabulario e identidad: `BUSINESS_NAME`, `VOC_ITEM`, `VOC_ITEMS`, `VOC_CATEGORIA`, `VOC_NOMBRE`, `CURRENCY_CODE`, `CHAT_SYSTEM_PROMPT`, `CATALOGO_NOTAS`.
+   - Conversión (CTA): `CATALOGO_CTA_MODO` (`cita` | `url` | `lead` | `ninguno`), `CATALOGO_CTA_TITULO`, `CATALOGO_CTA_LABEL` y `CATALOGO_CTA_URL` (cuando el modo es `url`).
+   - Dominios activos: `TOOLS_ENABLED` (combinación de `catalogo`, `citas`, `politicas`, `leads`).
+2. Ejecuta `make giro ARGS=<nombre>` (valida también la estructura con `make test-scripts`).
+3. Para ajustes diarios sin cambiar de giro, usa el panel (`make panel`).
 
 ### Cambiar el modelo local
 
@@ -123,10 +127,10 @@ activo.
 | **Hoy** | Las citas del día y el stock de un vistazo |
 | **Conversaciones** | Todo lo que ha hablado el bot: token, fecha, correo y desde qué página |
 | **Citas** | Ver y cancelar. Cancelar libera el hueco al instante |
-| **Horarios** | Horario semanal, duración de cita, cuántos asesores atienden a la vez, y festivos |
-| **Inventario** | Marcar vendido/apartado, cambiar precio y ubicación |
-| **Nombres** | Añadir cómo escribe la gente cada modelo («tigan», «toureg») |
-| **Políticas** | Editar los documentos y reindexar el RAG |
+| **Horarios** | Horario semanal (con segundo turno opcional comida/cena), duración base, capacidad simultánea y festivos |
+| **Inventario** | Alta/edición de ítems del catálogo (precio, duración, activo) y, si el giro maneja unidades físicas, estado/precio/ubicación por unidad |
+| **Nombres** | Añadir alias de categoría o nombre («limpieza», «tigan», «plan pro») |
+| **Políticas** | Crear, editar y borrar documentos `.md` (con respaldo en auditoría) y reindexar el RAG |
 | **Usuarios** | Altas, bajas y contraseñas (solo administradores) |
 | **Registro** | Quién cambió qué y cuándo, con el usuario real |
 

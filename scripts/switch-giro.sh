@@ -1,27 +1,39 @@
 #!/usr/bin/env bash
 # ============================================================================
-#  Cambia el giro de negocio del stack activo (conservando respaldo previo).
+#  Cambia el modelo/giro de negocio leyendo docs/giros/<nombre>/manifest.json.
 #
-#      make giro                         # lista los giros disponibles y el actual
-#      make giro ARGS=clinica            # Clínica Dental Sonrisa
-#      make giro ARGS=restaurante        # Bistró La Terraza
-#      make giro ARGS=agencia            # Agencia Volkswagen (por defecto)
+#      make giro                         # descubre y lista los manifiestos disponibles
+#      make giro ARGS=agencia            # Agencia Volkswagen (stock físico + citas, MXN)
+#      make giro ARGS=clinica            # Clínica Dental Sonrisa (duración por servicio)
+#      make giro ARGS=restaurante        # Bistró La Terraza (doble turno comida/cena)
+#      make giro ARGS=saas               # Nébula Cloud CRM (USD, sin citas, URL + leads)
 #
-#  Cumple la regla 1 (CLAUDE.md): los seeds hacen TRUNCATE del catalogo y se
-#  reescribe .env, asi que respalda ambos ANTES de tocar nada.
+#  Añadir un negocio nuevo NO requiere editar este script: basta con crear
+#  docs/giros/<mi-giro>/manifest.json + sus seeds y carpeta de políticas.
+#
+#  Cumple la regla 1 (CLAUDE.md): respalda .env y bases ANTES de tocar nada.
 # ============================================================================
 source "$(dirname "$0")/lib.sh"
 require_env
 
+GIROS_DIR="docs/giros"
+
 listar() {
-  echo "Giros disponibles:"
-  echo "  agencia      Agencia automotriz Volkswagen (por defecto; todas las pruebas)"
-  echo "  clinica      Clínica Dental Sonrisa (servicios odontológicos, citas, seguros)"
-  echo "  restaurante  Bistró La Terraza (carta por tiempos, alérgenos, reservaciones)"
+  ENV_FILE="$ENV_FILE" GIROS_DIR="$GIROS_DIR" python3 - <<'PY'
+import json, os, pathlib
+gdir = pathlib.Path(os.environ["GIROS_DIR"])
+print("Modelos / giros declarativos disponibles (docs/giros/*/manifest.json):")
+for mf in sorted(gdir.glob("*/manifest.json")):
+    d = json.loads(mf.read_text(encoding="utf-8"))
+    print(f"  {d['nombre']:13s} {d.get('descripcion', '')}")
+PY
   echo
-  echo "Giro actual en .env:"
+  echo "Configuración activa en $ENV_FILE:"
   echo "  BUSINESS_NAME : $(env_get BUSINESS_NAME || echo '(no definido)')"
+  echo "  CURRENCY_CODE : $(env_get CURRENCY_CODE || echo 'MXN')"
   echo "  VOC_ITEM      : $(env_get VOC_ITEM || echo 'vehículo')"
+  echo "  TOOLS_ENABLED : $(env_get TOOLS_ENABLED || echo '')"
+  echo "  CTA_MODO      : $(env_get CATALOGO_CTA_MODO || echo 'cita')"
   echo "  CORPUS_DIR    : $(env_get CORPUS_DIR || echo 'docs/politicas')"
 }
 
@@ -31,90 +43,118 @@ case "$GIRO" in
     listar
     exit 0
     ;;
-  agencia|clinica|restaurante)
-    ;;
-  *)
-    echo "Uso: $0 [agencia|clinica|restaurante]" >&2
-    listar >&2
-    exit 1
-    ;;
 esac
 
+MANIFEST="$GIROS_DIR/$GIRO/manifest.json"
+if [ ! -f "$MANIFEST" ]; then
+  echo "[giro] no existe $MANIFEST" >&2
+  echo >&2
+  listar >&2
+  exit 1
+fi
+
 [ -z "$(dc ps -q agencia-db 2>/dev/null)" ] && {
-  echo "[giro] agencia-db no esta levantada. Ejecuta: make up" >&2
+  echo "[giro] agencia-db no está levantada. Ejecuta: make up" >&2
   exit 1
 }
 
-case "$GIRO" in
-  agencia)
-    SEED="services/catalogo/seed.sql"
-    CORPUS="docs/politicas"
-    VOC_ITEM="vehículo"
-    VOC_ITEMS="vehículos"
-    VOC_CATEGORIA="modelo"
-    VOC_NOMBRE="versión"
-    OCULTAR="true"
-    NEGOCIO="la agencia"
-    PROMPT="Eres el asistente de la agencia. Respondes dudas sobre vehículos disponibles, financiamiento, garantías y citas. Habla claro y en español."
-    NOTAS=""
-    ;;
-  clinica)
-    SEED="services/catalogo/seed-clinica.sql"
-    CORPUS="docs/giros/clinica/politicas"
-    VOC_ITEM="tratamiento"
-    VOC_ITEMS="tratamientos"
-    VOC_CATEGORIA="especialidad"
-    VOC_NOMBRE="servicio"
-    OCULTAR="false"
-    NEGOCIO="Clínica Dental Sonrisa"
-    PROMPT="Eres el asistente de Clínica Dental Sonrisa. Ayudas a los pacientes con tratamientos, precios orientativos, seguros dentales y citas. Habla claro, empático y en español."
-    NOTAS="Las especialidades agrupan servicios clínicos. Si preguntan por dolor o emergencia, orienta hacia Consulta de urgencia."
-    ;;
-  restaurante)
-    SEED="services/catalogo/seed-restaurante.sql"
-    CORPUS="docs/giros/restaurante/politicas"
-    VOC_ITEM="platillo"
-    VOC_ITEMS="platillos"
-    VOC_CATEGORIA="sección"
-    VOC_NOMBRE="platillo"
-    OCULTAR="false"
-    NEGOCIO="Bistró La Terraza"
-    PROMPT="Eres el anfitrión virtual de Bistró La Terraza. Ayudas a los comensales con la carta, alérgenos, horarios y reservaciones de mesa. Habla amable, breve y en español."
-    NOTAS="Las categorías corresponden a los tiempos de la carta (Entradas, Platos fuertes, Postres, Bebidas). Las citas representan reservaciones de mesa."
-    ;;
-esac
-
-[ -f "$SEED" ] || { echo "[giro] falta $SEED" >&2; exit 1; }
-[ -d "$CORPUS" ] || { echo "[giro] falta el directorio $CORPUS" >&2; exit 1; }
+# Validar ficheros referenciados por el manifiesto ANTES de respaldar o tocar nada.
+eval "$(MANIFEST="$MANIFEST" python3 - <<'PY'
+import json, os, pathlib, shlex, sys
+m = json.loads(pathlib.Path(os.environ["MANIFEST"]).read_text(encoding="utf-8"))
+seed_cat = m["seed_catalogo"]
+seed_hor = m.get("seed_horarios") or ""
+corpus   = m["corpus_dir"]
+negocio  = m["business_name"]
+if not pathlib.Path(seed_cat).is_file():
+    sys.exit(f"echo '[giro] falta {seed_cat}' >&2; exit 1")
+if seed_hor and not pathlib.Path(seed_hor).is_file():
+    sys.exit(f"echo '[giro] falta {seed_hor}' >&2; exit 1")
+if not pathlib.Path(corpus).is_dir():
+    sys.exit(f"echo '[giro] falta directorio {corpus}' >&2; exit 1")
+for k, v in [("SEED_CAT", seed_cat), ("SEED_HOR", seed_hor), ("CORPUS", corpus), ("NEGOCIO", negocio)]:
+    print(f"{k}={shlex.quote(v)}")
+PY
+)" || exit 1
 
 # Regla 1: respaldar .env y bases ANTES de hacer TRUNCATE o sobrescribir config.
 COPIA_ENV="${ENV_FILE}.bak-giro-$(date +%Y%m%d-%H%M%S)-$$"
 cp -p "$ENV_FILE" "$COPIA_ENV" || exit 1
 echo "[giro] respaldo de .env en $COPIA_ENV"
 bash scripts/backup.sh >/dev/null </dev/null || {
-  echo "[giro] el respaldo de bases fallo; se aborta sin tocar nada (regla 1)." >&2
+  echo "[giro] el respaldo de bases falló; se aborta sin tocar nada (regla 1)." >&2
   exit 1
 }
 echo "[giro] respaldo cifrado de bases listo."
 
-echo "[giro] cargando catálogo de '$GIRO' ($SEED)…"
+echo "[giro] cargando catálogo de '$GIRO' ($SEED_CAT)…"
 dc exec -T agencia-db psql -v ON_ERROR_STOP=1 -q \
-  -U "$(env_get CAT_DB_USER)" -d "$(env_get CAT_DB_NAME)" < "$SEED" || exit 1
+  -U "$(env_get CAT_DB_USER)" -d "$(env_get CAT_DB_NAME)" < "$SEED_CAT" || exit 1
 
-env_set VOC_ITEM           "$VOC_ITEM"
-env_set VOC_ITEMS          "$VOC_ITEMS"
-env_set VOC_CATEGORIA      "$VOC_CATEGORIA"
-env_set VOC_NOMBRE         "$VOC_NOMBRE"
-env_set OCULTAR_CONTEO     "$OCULTAR"
-env_set CORPUS_DIR         "$CORPUS"
-env_set BUSINESS_NAME      "\"$NEGOCIO\""
-env_set CHAT_SYSTEM_PROMPT "\"$PROMPT\""
-env_set CATALOGO_NOTAS     "\"$NOTAS\""
-env_set TOOLS_ENABLED      "catalogo,citas,policies"
+if [ -n "$SEED_HOR" ]; then
+  echo "[giro] aplicando horarios de '$GIRO' ($SEED_HOR)…"
+  dc exec -T agencia-db psql -v ON_ERROR_STOP=1 -q \
+    -U "$(env_get CITAS_DB_USER)" -d "$(env_get CITAS_DB_NAME)" < "$SEED_HOR" || exit 1
+fi
 
-echo "[giro] recreando catalogo, orchestrator, policies y admin…"
-dc up -d --force-recreate catalogo orchestrator policies admin || exit 1
-for svc in catalogo orchestrator policies admin; do
+# Reescritura limpia y segura de las claves de negocio en .env desde el manifiesto.
+ENV_FILE="$ENV_FILE" MANIFEST="$MANIFEST" python3 - <<'PY'
+import json, os, pathlib
+
+env_path = pathlib.Path(os.environ["ENV_FILE"])
+m = json.loads(pathlib.Path(os.environ["MANIFEST"]).read_text(encoding="utf-8"))
+voc = m["vocabulario"]
+cta = m.get("cta") or {}
+
+def fmt(val: str) -> str:
+    s = str(val)
+    if any(ch in s for ch in (" ", "#", '"', "'", ";")):
+        return json.dumps(s, ensure_ascii=False)
+    return s
+
+updates = {
+    "VOC_ITEM": voc["item"],
+    "VOC_ITEMS": voc["items"],
+    "VOC_CATEGORIA": voc["categoria"],
+    "VOC_NOMBRE": voc["nombre"],
+    "OCULTAR_CONTEO": "true" if m.get("ocultar_conteo", True) else "false",
+    "CURRENCY_CODE": m.get("currency_code", "MXN"),
+    "TOOLS_ENABLED": m.get("tools_enabled", "catalogo,citas,policies"),
+    "CATALOGO_CTA_MODO": cta.get("modo", "cita"),
+    "CATALOGO_CTA_TITULO": cta.get("titulo", ""),
+    "CATALOGO_CTA_LABEL": cta.get("label", ""),
+    "CATALOGO_CTA_URL": cta.get("url", ""),
+    "CORPUS_DIR": m["corpus_dir"],
+    "BUSINESS_NAME": m["business_name"],
+    "CHAT_SYSTEM_PROMPT": m["system_prompt"],
+    "CATALOGO_NOTAS": m.get("catalogo_notas", ""),
+}
+
+lineas = env_path.read_text(encoding="utf-8").splitlines()
+vistas = set()
+nuevas = []
+for l in lineas:
+    if l and not l.lstrip().startswith("#") and "=" in l:
+        k = l.split("=", 1)[0].strip()
+        if k in updates and k not in vistas:
+            nuevas.append(f"{k}={fmt(updates[k])}")
+            vistas.add(k)
+            continue
+    nuevas.append(l)
+
+for k, v in updates.items():
+    if k not in vistas:
+        nuevas.append(f"{k}={fmt(v)}")
+
+tmp = env_path.with_suffix(".env.tmp")
+tmp.write_text("\n".join(nuevas) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o600)
+os.replace(tmp, env_path)
+PY
+
+echo "[giro] recreando catalogo, appointments, orchestrator, policies y admin…"
+dc up -d --force-recreate catalogo appointments orchestrator policies admin || exit 1
+for svc in catalogo appointments orchestrator policies admin; do
   printf '  esperando %-13s' "$svc"
   wait_healthy "$svc" 120 && echo " OK" || { echo " FALLO"; exit 1; }
 done

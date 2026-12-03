@@ -172,6 +172,7 @@ clean: ## Borra los logs locales (NO toca backups/)
 test-scripts: ## Regresiones de los scripts (gateway de mentira y generador de cadenas; sin tocar el stack)
 	@bash scripts/tests/gateway-keys.test.sh
 	@python3 scripts/tests/test_gen_llm_config.py
+	@python3 scripts/tests/test_giros_manifests.py
 
 .PHONY: test-unit
 test-unit: ## Guardas del servidor con gateway adversario (sin datos reales)

@@ -13,7 +13,7 @@
   <div class="desliza">
   <table>
     <thead><tr><th>Día</th><th>Abierto</th><th>Abre</th><th>Cierra</th>
-               <th>Duración cita</th><th>Asesores</th><th></th></tr></thead>
+               <th>2º turno (opc.)</th><th>Duración base</th><th>Capacidad</th><th></th></tr></thead>
     <tbody>
       {% for d in semana %}
       <tr>
@@ -26,6 +26,10 @@
         </td>
         <td><input type="time" name="apertura" form="d{{ d.dia_semana }}" value="{{ d.apertura.strftime('%H:%M') }}"></td>
         <td><input type="time" name="cierre" form="d{{ d.dia_semana }}" value="{{ d.cierre.strftime('%H:%M') }}"></td>
+        <td>
+          <input type="time" name="apertura_2" form="d{{ d.dia_semana }}" value="{{ d.apertura_2.strftime('%H:%M') if d.apertura_2 else '' }}">
+          <input type="time" name="cierre_2" form="d{{ d.dia_semana }}" value="{{ d.cierre_2.strftime('%H:%M') if d.cierre_2 else '' }}">
+        </td>
         <td><input type="number" name="duracion_min" class="corto" form="d{{ d.dia_semana }}"
                    min="15" max="240" step="15" value="{{ d.duracion_min }}"> min</td>
         <td><input type="number" name="asesores" class="corto" form="d{{ d.dia_semana }}"
@@ -39,8 +43,7 @@
 </div>
 
 <p class="ayuda">
-  <strong>Asesores</strong> es cuántas citas puedes atender a la vez. Con 2, el chatbot
-  ofrece cada hora hasta dos veces; la tercera persona ya no la ve libre.
+  <strong>Capacidad</strong> es cuántas citas o mesas puedes atender en paralelo. Si un servicio del catálogo define su propia duración, la agenda usa esa duración; si no, usa la duración base del día.
 </p>
 
 <h2>Días especiales y festivos</h2>

@@ -1,34 +1,92 @@
 {% extends "base.html" %}
 {% set pagina = 'inventario' %}
-{% block titulo %}Inventario{% endblock %}
+{% block titulo %}Catálogo{% endblock %}
 {% block cuerpo %}
-<h1>Inventario</h1>
-<p class="sub">Marcar una unidad como vendida hace que el chatbot deje de ofrecerla. Al instante.</p>
+<h1>Catálogo y disponibilidad</h1>
+<p class="sub">Gestiona {{ voc.items }}, precios, duraciones y existencias. Los cambios se reflejan en el chatbot en segundos.</p>
 
-<h2>Resumen por versión</h2>
+<h2>Catálogo ({{ voc.items }})</h2>
+{% for r in resumen %}
+<form class="oculto" id="it{{ r.id }}" method="post" action="/inventario/items/{{ r.id }}"></form>
+{% endfor %}
+
 <div class="caja">
+  {% if resumen %}
   <div class="desliza">
-  <table data-tabla data-tabla-pagina="0" data-tabla-buscar="no">
-    <thead><tr><th>Modelo</th><th>Versión</th><th>Disponibles</th><th>Total</th></tr></thead>
+  <table data-tabla data-tabla-pagina="25">
+    <thead>
+      <tr>
+        <th>{{ voc.categoria|capitalize }}</th>
+        <th>{{ voc.nombre|capitalize }}</th>
+        <th>Estado</th>
+        <th>Precio desde ({{ moneda }})</th>
+        <th>Precio hasta ({{ moneda }})</th>
+        <th>Duración (min)</th>
+        <th>Disponibilidad</th>
+        <th data-no-orden></th>
+      </tr>
+    </thead>
     <tbody>
       {% for r in resumen %}
       <tr>
-        <td>{{ r.modelo }}</td><td>{{ r.version }}</td>
-        <td class="num" data-orden="{{ r.disponibles }}">
-          {% if r.disponibles %}<strong>{{ r.disponibles }}</strong>
-          {% else %}<span class="pill vendido">agotado</span>{% endif %}</td>
-        <td class="num">{{ r.total }}</td>
+        <td>{{ r.modelo }}</td>
+        <td><strong>{{ r.version }}</strong></td>
+        <td data-orden="{{ 1 if r.activo else 0 }}">
+          <select name="activo" form="it{{ r.id }}">
+            <option value="si" {% if r.activo %}selected{% endif %}>Activo</option>
+            <option value="no" {% if not r.activo %}selected{% endif %}>Inactivo</option>
+          </select>
+        </td>
+        <td class="num" data-orden="{{ r.precio_desde or 0 }}">
+          <input type="text" name="precio_desde" class="corto" form="it{{ r.id }}"
+                 value="{{ '%.2f'|format(r.precio_desde) if r.precio_desde is not none else '' }}" placeholder="—">
+        </td>
+        <td class="num" data-orden="{{ r.precio_hasta or 0 }}">
+          <input type="text" name="precio_hasta" class="corto" form="it{{ r.id }}"
+                 value="{{ '%.2f'|format(r.precio_hasta) if r.precio_hasta is not none else '' }}" placeholder="—">
+        </td>
+        <td class="num" data-orden="{{ r.duracion_min or 0 }}">
+          <input type="number" name="duracion_min" class="corto" form="it{{ r.id }}"
+                 min="5" max="480" value="{{ r.duracion_min if r.duracion_min is not none else '' }}" placeholder="—">
+        </td>
+        <td class="num" data-orden="{{ r.disponibles if r.total else (1 if r.activo else 0) }}">
+          {% if not r.activo %}
+            <span class="pill cancelada">inactivo</span>
+          {% elif r.total == 0 %}
+            <span class="pill activa">disponible</span>
+          {% elif r.disponibles %}
+            <strong>{{ r.disponibles }}</strong> / {{ r.total }}
+          {% else %}
+            <span class="pill vendido">agotado</span>
+          {% endif %}
+        </td>
+        <td><button type="submit" form="it{{ r.id }}">Guardar</button></td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
+  {% else %}
+  <div class="vacio">Todavía no hay {{ voc.items }} registrados.</div>
+  {% endif %}
 </div>
 
-<h2>Unidades</h2>
+<h2>Añadir {{ voc.item }}</h2>
+<div class="caja" style="padding:15px">
+  <form class="enlinea" method="post" action="/inventario/items">
+    <input type="text" name="categoria" class="medio" placeholder="{{ voc.categoria|capitalize }}" required>
+    <input type="text" name="nombre" class="medio" placeholder="{{ voc.nombre|capitalize }}" required>
+    <input type="text" name="precio_desde" class="corto" placeholder="Precio ({{ moneda }})">
+    <input type="number" name="duracion_min" class="corto" min="5" max="480" placeholder="Minutos (opc.)">
+    <input type="text" name="descripcion" class="medio" placeholder="Descripción breve (opcional)">
+    <button type="submit">Añadir</button>
+  </form>
+</div>
+
+<h2>Unidades físicas (stock individual)</h2>
 <form class="filtros" method="get" action="/inventario">
   <select name="modelo">
-    <option value="">Todos los modelos</option>
+    <option value="">Todas las categorías ({{ voc.categoria }})</option>
     {% for m in modelos %}<option value="{{ m }}" {% if m==f_modelo %}selected{% endif %}>{{ m }}</option>{% endfor %}
   </select>
   <select name="estado">
@@ -38,8 +96,6 @@
   <button type="submit">Filtrar</button>
 </form>
 
-{# Los formularios viven FUERA de la tabla y los campos se asocian con form="…".
-   Un <form> dentro de <tr> es HTML inválido y se rompe al reordenar filas. #}
 {% for u in unidades %}
 <form class="oculto" id="u{{ u.id }}" method="post" action="/inventario/{{ u.id }}"></form>
 {% endfor %}
@@ -48,25 +104,25 @@
   {% if unidades %}
   <div class="desliza">
   <table data-tabla data-tabla-pagina="25">
-    <thead><tr><th>Modelo</th><th>Versión</th><th>Color</th><th>Año</th>
-               <th>VIN</th><th>Estado</th><th>Precio</th><th>Ubicación</th>
+    <thead><tr><th>{{ voc.categoria|capitalize }}</th><th>{{ voc.nombre|capitalize }}</th><th>Color</th><th>Año</th>
+               <th>Referencia</th><th>Estado</th><th>Precio ({{ moneda }})</th><th>Ubicación</th>
                <th data-no-orden></th></tr></thead>
     <tbody>
       {% for u in unidades %}
       <tr>
         <td>{{ u.modelo }}</td>
         <td>{{ u.version }}</td>
-        <td>{{ u.color }}</td>
-        <td class="num">{{ u.anio }}</td>
+        <td>{{ u.color or '—' }}</td>
+        <td class="num">{{ u.anio or '—' }}</td>
         <td><code>{{ u.vin }}</code></td>
         <td data-orden="{{ u.estado }}">
           <select name="estado" form="u{{ u.id }}">
             {% for e in estados %}<option value="{{ e }}" {% if e==u.estado %}selected{% endif %}>{{ e }}</option>{% endfor %}
           </select>
         </td>
-        <td class="num" data-orden="{{ u.precio }}">
+        <td class="num" data-orden="{{ u.precio or 0 }}">
           <input type="text" name="precio" class="medio" form="u{{ u.id }}"
-                 value="{{ '%.2f'|format(u.precio) }}"></td>
+                 value="{{ '%.2f'|format(u.precio) if u.precio is not none else '' }}"></td>
         <td><input type="text" name="ubicacion" class="medio" form="u{{ u.id }}"
                    value="{{ u.ubicacion or '' }}"></td>
         <td><button type="submit" form="u{{ u.id }}">Guardar</button></td>
@@ -76,12 +132,7 @@
   </table>
   </div>
   {% else %}
-  <div class="vacio">Ninguna unidad con esos filtros.</div>
+  <div class="vacio">Sin unidades físicas registradas (para servicios, planes o menús basta con la tabla superior).</div>
   {% endif %}
 </div>
-
-<p class="ayuda">
-  El chatbot <strong>nunca dice cuántas unidades hay</strong> —una agencia no revela su
-  inventario—: solo si hay disponibles o no. Estas cifras son para ti.
-</p>
 {% endblock %}

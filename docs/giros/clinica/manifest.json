@@ -1,0 +1,25 @@
+{
+  "nombre": "clinica",
+  "descripcion": "Clínica Dental Sonrisa (servicios odontológicos con duración por tratamiento, seguros y citas)",
+  "business_name": "Clínica Dental Sonrisa",
+  "currency_code": "MXN",
+  "vocabulario": {
+    "item": "tratamiento",
+    "items": "tratamientos",
+    "categoria": "especialidad",
+    "nombre": "servicio"
+  },
+  "ocultar_conteo": false,
+  "tools_enabled": "catalogo,citas,policies",
+  "cta": {
+    "modo": "cita",
+    "titulo": "¿Deseas agendar valoración?",
+    "label": "Agendar cita dental",
+    "url": ""
+  },
+  "system_prompt": "Eres el asistente de Clínica Dental Sonrisa. Ayudas a los pacientes con tratamientos, duraciones, precios orientativos, seguros dentales y citas. Habla claro, empático y en español.",
+  "catalogo_notas": "Las especialidades agrupan servicios clínicos con su propia duración. Si preguntan por dolor o emergencia, orienta hacia Consulta de urgencia.",
+  "seed_catalogo": "services/catalogo/seed-clinica.sql",
+  "seed_horarios": "docs/giros/clinica/horarios.sql",
+  "corpus_dir": "docs/giros/clinica/politicas"
+}

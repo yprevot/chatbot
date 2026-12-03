@@ -59,6 +59,11 @@ CHAT_SYSTEM_PROMPT = os.getenv("CHAT_SYSTEM_PROMPT") or (
 )
 BUSINESS_NAME = os.getenv("BUSINESS_NAME", "").strip()
 CATALOGO_NOTAS = os.getenv("CATALOGO_NOTAS", "").strip()
+CURRENCY_CODE = os.getenv("CURRENCY_CODE", "MXN").strip() or "MXN"
+
+
+def _moneda() -> str:
+    return (os.getenv("CURRENCY_CODE") or CURRENCY_CODE or "MXN").strip().upper()
 CHAT_HISTORY_TURNS = int(os.getenv("CHAT_HISTORY_TURNS", "10"))
 CHAT_MAX_MESSAGE_CHARS = int(os.getenv("CHAT_MAX_MESSAGE_CHARS", "4000"))
 MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "120"))
@@ -127,6 +132,32 @@ pool: AsyncConnectionPool | None = None
 http: httpx.AsyncClient | None = None
 
 
+async def _guardar_lead_db(nombre: str, contacto: str, interes: str | None = None,
+                           notas: str | None = None, session_id: str | None = None) -> dict[str, Any]:
+    if pool is None:
+        return {"error": "sin_base", "detalle": "Base de datos no disponible"}
+    idem = f"{session_id or 'anon'}:{contacto.lower()}"
+    async with pool.connection() as conn:
+        await conn.execute(
+            """INSERT INTO chat_leads (session_id, nombre, contacto, interes, notas, idem_key)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (idem_key) DO UPDATE SET
+                 nombre = EXCLUDED.nombre,
+                 interes = COALESCE(EXCLUDED.interes, chat_leads.interes),
+                 notas = COALESCE(EXCLUDED.notas, chat_leads.notas)""",
+            (session_id, nombre[:120], contacto[:160],
+             interes[:160] if interes else None,
+             notas[:400] if notas else None, idem),
+        )
+    return {
+        "registrado": True,
+        "respuesta_sugerida": (
+            f"Listo, {nombre}: registramos tu contacto ({contacto}). "
+            "Nuestro equipo se comunicará contigo pronto."
+        ),
+    }
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global pool, http, redis_cli
@@ -140,9 +171,27 @@ async def lifespan(_: FastAPI):
     pool = AsyncConnectionPool(DATABASE_URL, min_size=1, max_size=10, open=False,
                                check=AsyncConnectionPool.check_connection)
     await pool.open()
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """CREATE TABLE IF NOT EXISTS chat_leads (
+                     id BIGSERIAL PRIMARY KEY,
+                     session_id TEXT,
+                     nombre TEXT NOT NULL,
+                     contacto TEXT NOT NULL,
+                     interes TEXT,
+                     notas TEXT,
+                     idem_key TEXT UNIQUE,
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                   )"""
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("no se pudo verificar la tabla chat_leads: %s", exc)
+    tools.leads.configurar_escritor(_guardar_lead_db)
     http = httpx.AsyncClient(timeout=MODEL_TIMEOUT)
     log.info("orquestador listo")
     yield
+    tools.leads.configurar_escritor(None)
     await http.aclose()
     await ToolsCliente.cerrar()
     await pool.close()
@@ -208,6 +257,11 @@ def _bloque_reglas(perfil: dict[str, Any], activos: set[str]) -> str:
         reglas.append(
             "Para dudas sobre políticas, garantías, condiciones o funcionamiento del negocio, "
             "consulta siempre consultar_politica."
+        )
+    if "leads" in activos:
+        reglas.append(
+            "Si alguien pide cotización personalizada, demo o que un asesor lo contacte, "
+            "pídele su nombre y su correo o teléfono, y solo cuando te los haya dado llama a registrar_contacto."
         )
     reglas += [
         "Si una herramienta devuelve un ERROR, dilo con naturalidad y sin tecnicismos. "
@@ -327,6 +381,12 @@ _CLAMAS = [
                 r"\b(he|hemos|queda|ha\s+quedado)\s+(reagendad|movid|cambiad)",
                 re.IGNORECASE),
      "Perdona, no he podido moverla. Dime el código de la cita y el nuevo horario."),
+
+    ("registrar_contacto",
+     re.compile(r"\b(he|hemos)\s+registrado\s+tus\s+datos\b|"
+                r"\b(un\s+asesor|nuestro\s+equipo)\s+se\s+(comunicar[aá]|pondr[aá]\s+en\s+contacto)\s+contigo\b",
+                re.IGNORECASE),
+     "Para que nuestro equipo pueda contactarte necesito que me compartas tu nombre y un teléfono o correo electrónico."),
 ]
 
 TOOLS_ESCRITURA = {n for n, _, _ in _CLAMAS}
@@ -347,6 +407,7 @@ def se_fue_de_idioma(texto: str) -> bool:
 # coincidir con el "valor" que ponen los servicios de dominio en su payload "ui".
 ACCIONES_DIRECTAS = {
     "quiero agendar una cita": "consultar_disponibilidad",
+    "quiero que me contacten": "solicitar_contacto",
 }
 
 
@@ -363,10 +424,10 @@ ACCIONES_DIRECTAS = {
 # de la casa: la regla 4 ya se lo pedia explicitamente y no bastaba.
 _PIDE_CITA = re.compile(
     r"\b(agendar|agenda|agendame|reservar|reserva|apartar|programar|concertar|"
-    r"sacar|pedir|hacer|tener|dar)\b[^.?!]{0,25}\b(cita|turno|visita)\b"
-    r"|\b(cita|turno)\b[^.?!]{0,20}\b(para|con)\b[^.?!]{0,25}\b(ver|probar|conocer|visitar)\b"
-    r"|\bquiero\b[^.?!]{0,15}\b(cita|visitarlos|ir a verlo|verlo en persona)\b"
-    r"|\b(me gustaria|quisiera|podria|puedo|necesito)\b[^.?!]{0,20}\b(cita|verlo|probarlo)\b")
+    r"sacar|pedir|hacer|tener|dar)\b[^.?!]{0,25}\b(cita|turno|visita|mesa|reservacion|consulta|valoracion|sesion|demo)\b"
+    r"|\b(cita|turno|mesa|reservacion|consulta)\b[^.?!]{0,20}\b(para|con)\b[^.?!]{0,25}\b(ver|probar|conocer|visitar|comer|cenar|atender\w*)\b"
+    r"|\bquiero\b[^.?!]{0,15}\b(cita|visitarlos|ir a verlo|verlo en persona|una mesa|reservar mesa)\b"
+    r"|\b(me gustaria|quisiera|podria|puedo|necesito)\b[^.?!]{0,20}\b(cita|verlo|probarlo|reservar mesa|una reservacion)\b")
 
 # ...salvo que pregunte POR la cita en vez de pedirla. "¿Que necesito para
 # agendar una cita?" quiere una explicacion, y abrirle la agenda de golpe es
@@ -394,7 +455,7 @@ def pide_cita(mensaje: str) -> bool:
 
 def rechaza_cita(mensaje: str) -> bool:
     n = _sin_tildes(mensaje)
-    return bool(re.search(r"\bno\s+(?:quiero|necesito|deseo|quisiera|puedo|voy a)\b[^.!?]{0,40}\b(?:cita|agendar|reservar|visita)\b", n))
+    return bool(re.search(r"\bno\s+(?:quiero|necesito|deseo|quisiera|puedo|voy a)\b[^.!?]{0,40}\b(?:cita|agendar|reservar|reservacion|mesa|visita)\b", n))
 
 
 def fecha_cita(mensaje: str, ahora: datetime | None = None) -> dict | None:
@@ -443,6 +504,19 @@ def fecha_cita(mensaje: str, ahora: datetime | None = None) -> dict | None:
 
 
 
+def _duracion_contextual(textos: list[str], perfil: dict[str, Any] | None = None) -> int | None:
+    p = perfil or tools.catalogo.perfil_actual()
+    if not p.get("duraciones"):
+        return None
+    for texto in reversed(textos):
+        if filtros := catalog_filters(texto, p):
+            cat = filtros.get("categoria") or filtros.get("modelo")
+            nom = filtros.get("nombre") or filtros.get("version")
+            if dur := tools.catalogo.duracion_para(cat, nom, p):
+                return dur
+    return None
+
+
 def accion_cita(mensaje: str, historial_usuario: list[str], sesion: str) -> tuple | None:
     """Acciones inequívocas: código/horario/datos salen del usuario, nunca del modelo."""
     n = _sin_tildes(mensaje)
@@ -489,6 +563,11 @@ def accion_cita(mensaje: str, historial_usuario: list[str], sesion: str) -> tupl
                     args["categoria"] = filtros["categoria"]
                 if "nombre" in filtros:
                     args["item"] = filtros["nombre"]
+            if dur := tools.catalogo.duracion_para(
+                filtros.get("categoria") or filtros.get("modelo"),
+                filtros.get("nombre") or filtros.get("version"),
+            ):
+                args["duracion_min"] = dur
             break
     return "crear_cita", args
 
@@ -521,11 +600,13 @@ def catalog_claim(texto: str, perfil: dict[str, Any] | None = None) -> bool:
     if "catalogo" not in tools.registry.dominios_activos() or not p["categorias"]:
         return False
     n = _sin_tildes(texto)
+    mon = re.escape(_moneda().lower())
     base = [r"catalogo", r"inventario", r"stock", r"disponib\w*", r"colores?",
-            r"precio\w*", r"tarifa\w*", r"duracion", r"pesos", r"mxn"]
+            r"precio\w*", r"tarifa\w*", r"mensualidad\w*", r"suscripcion\w*",
+            r"duracion", r"pesos", r"dolares", r"usd", r"eur", r"mxn", mon]
     terminos = "|".join(_terminos_catalogo(p) + base)
     tema = rf"\b(?:{terminos})\b|\$\d"
-    hecho = r"\b(tenemos|hay|disponib\w*|cuesta\w*|precio\w*|tarifa\w*|colores?|vendemos|ofrecemos|dura\w*)\b|\$\d"
+    hecho = r"\b(tenemos|hay|disponib\w*|cuesta\w*|precio\w*|tarifa\w*|colores?|vendemos|ofrecemos|incluye\w*|dura\w*)\b|\$\d"
     return bool(re.search(tema, n) and re.search(hecho, n))
 
 
@@ -598,22 +679,49 @@ def catalog_answer(resultado: dict, pregunta: str) -> str:
     if not filas:
         return sugerida or "No encontré disponibilidad con esos criterios. ¿Quieres consultar otra opción?"
     n = _sin_tildes(pregunta)
+    moneda = _moneda()
     partes = [sugerida or "Estos son los datos que acabo de consultar:"]
     for fila in filas[:6]:
         detalle = []
-        if re.search(r"\b(precio|cuesta|cuanto|vale|presupuesto|hasta|menos de|maximo)\b|\$", n) and fila.get("precio_desde") is not None:
-            detalle.append(f"desde ${fila['precio_desde']:,.0f} MXN, sujeto a confirmación")
+        if re.search(r"\b(precio|cuesta|cuanto|vale|tarifa|mensualidad|plan|planes|presupuesto|hasta|menos de|maximo)\b|\$", n) and fila.get("precio_desde") is not None:
+            detalle.append(f"desde ${fila['precio_desde']:,.0f} {moneda}, sujeto a confirmación")
         if re.search(r"\b(color|colores|en)\b", n) and fila.get("colores"):
             detalle.append("colores: " + ", ".join(fila["colores"]))
         if not sugerida:
             detalle.insert(0, "disponible" if fila.get("disponible") else "sin disponibilidad")
-        if re.search(r"\b(trae|equipamiento|motor|transmision|diferencia|diferencias)\b", n):
+        if re.search(r"\b(dura|duracion|tiempo|minutos|tarda)\b", n) and fila.get("duracion_min"):
+            detalle.append(f"duración: {fila['duracion_min']} min")
+        if re.search(r"\b(trae|incluye\w*|consiste|ingredientes?|caracteristicas?|detalles?|plan|planes|equipamiento|motor|transmision|diferencia|diferencias)\b", n):
             if fila.get("descripcion"):
                 detalle.append(fila["descripcion"])
             detalle.extend(f"{k}: {v}" for k, v in (fila.get("atributos") or {}).items())
         if detalle:
             partes.append(f"{fila['categoria']} {fila['nombre']}: " + "; ".join(detalle) + ".")
     return "\n".join(partes)
+
+
+def _filtrar_ui(ui: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Suprime opciones de agendar cita cuando el dominio 'citas' no está activo."""
+    if not isinstance(ui, dict):
+        return None
+    activos = tools.registry.dominios_activos()
+    opciones = ui.get("opciones")
+    if not isinstance(opciones, list):
+        return ui
+    limpias = []
+    for o in opciones:
+        if not isinstance(o, dict):
+            continue
+        val = str(o.get("valor") or "")
+        oid = str(o.get("id") or "")
+        if "citas" not in activos and (oid == "agendar" or (val and pide_cita(val))):
+            continue
+        if "leads" not in activos and oid == "lead":
+            continue
+        limpias.append(o)
+    if not limpias:
+        return None
+    return {**ui, "opciones": limpias}
 
 
 # Alfabeto sin caracteres ambiguos: estos codigos se dictan por telefono.
@@ -697,6 +805,28 @@ def datos_no_dichos(argumentos: dict, texto_usuario: str) -> str | None:
     return None
 
 
+def datos_contacto_no_dichos(argumentos: dict, texto_usuario: str) -> str | None:
+    """Comprueba que el nombre y el teléfono/correo de un lead salgan del usuario."""
+    contacto = str(argumentos.get("contacto", "")).strip()
+    if not contacto:
+        return "contacto"
+    if "@" in contacto:
+        if not _EMAIL.fullmatch(contacto) or contacto.lower() not in texto_usuario.lower():
+            return "contacto"
+    else:
+        dig = _digitos(contacto)
+        if len(dig) < 7 or dig not in _digitos(texto_usuario):
+            return "contacto"
+    nombre = str(argumentos.get("nombre", "")).strip()
+    if len(nombre) < 2:
+        return "nombre"
+    plano = set(re.findall(r"[^\W\d_]+", _sin_tildes(texto_usuario)))
+    partes = re.findall(r"[^\W\d_]+", _sin_tildes(nombre))
+    if not partes or not all(p in plano for p in partes):
+        return "nombre"
+    return None
+
+
 def desmentir_si_inventa(reply: str, usadas_ok: set[str]) -> str | None:
     """
     Devuelve un reemplazo si el modelo afirma haber hecho una operacion sin haber
@@ -706,7 +836,12 @@ def desmentir_si_inventa(reply: str, usadas_ok: set[str]) -> str | None:
     inventarse un codigo de cita completo. Alguien se habria presentado en la
     agencia con una cita inexistente, y eso no es un fallo cosmetico.
     """
+    activos = tools.registry.dominios_activos()
     for herramienta, patron, mensaje in _CLAMAS:
+        if herramienta == "registrar_contacto" and "leads" not in activos:
+            continue
+        if herramienta in ("crear_cita", "gestionar_cita") and "citas" not in activos:
+            continue
         if herramienta in usadas_ok:
             continue
         if patron.search(reply):
@@ -1041,9 +1176,13 @@ async def chat(request: Request):
     # nosotros al pintar el boton. Dejarsela inferir al modelo es regalarle una
     # oportunidad de equivocarse — y se equivocaba: al pulsar "Agendar una cita"
     # repetia la respuesta de inventario en vez de consultar la agenda.
+    mensajes_usuario = [c for r, c in rows if r == "user"]
     forzada = ACCIONES_DIRECTAS.get(message.strip().lower())
     parametros_cita = fecha_cita(message)
-    operacion_cita = accion_cita(message, [c for r, c in rows if r == "user"], session_id)
+    if isinstance(parametros_cita, dict):
+        if dur_ctx := _duracion_contextual(mensajes_usuario + [message], perfil):
+            parametros_cita.setdefault("duracion_min", dur_ctx)
+    operacion_cita = accion_cita(message, mensajes_usuario, session_id)
     if operacion_cita:
         forzada, parametros_cita = operacion_cita
     elif re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?", message):
@@ -1073,16 +1212,22 @@ async def chat(request: Request):
     # y solo puede estropearlo (comprobado: repetia la respuesta de inventario en
     # vez de consultar la agenda). Ademas responde al instante.
     # Nota: 'tool_choice' forzado NO sirve aqui — la ruta de Ollama lo ignora.
-    habilitada = "crear_cita" if forzada == "seleccionar_horario" else forzada
+    habilitada = (
+        "crear_cita" if forzada == "seleccionar_horario"
+        else "registrar_contacto" if forzada == "solicitar_contacto"
+        else forzada
+    )
     if forzada and any(e["function"]["name"] == habilitada for e in esquemas):
         th = time.monotonic()
         if forzada == "seleccionar_horario":
             resultado, estado = {"respuesta_sugerida": "Para confirmar ese horario, dime tu nombre y teléfono y escribe «confirmo»."}, "ok"
+        elif forzada == "solicitar_contacto":
+            resultado, estado = {"respuesta_sugerida": "Con gusto. Compárteme tu nombre y tu correo o teléfono para que nuestro equipo se ponga en contacto contigo."}, "ok"
         elif parametros_cita is None:
             resultado, estado = {"respuesta_sugerida": "¿Qué fecha y hora exactas prefieres para la cita?"}, "ok"
         else:
             resultado, estado = await tools.ejecutar(forzada, parametros_cita)
-        if parametros_cita is not None and forzada != "seleccionar_horario":
+        if parametros_cita is not None and forzada not in ("seleccionar_horario", "solicitar_contacto"):
             await log_tool_call(request_id, session_id, 0, forzada, parametros_cita, estado,
                                 int((time.monotonic() - th) * 1000),
                                 None if estado == "ok" else str(resultado.get("error")))
@@ -1095,8 +1240,8 @@ async def chat(request: Request):
                 "finishReason": "stop", "truncated": truncated,
                 "usage": {"promptTokens": None, "completionTokens": None},
             }
-            if isinstance(resultado.get("ui"), dict):
-                cuerpo_directo["ui"] = resultado["ui"]
+            if ui_limpia := _filtrar_ui(resultado.get("ui") if isinstance(resultado, dict) else None):
+                cuerpo_directo["ui"] = ui_limpia
             try:
                 async with pool.connection() as conn:
                     await conn.execute(
@@ -1181,10 +1326,10 @@ async def chat(request: Request):
 
             # La sesion no la decide el modelo: se inyecta. Si no, podria pedir
             # datos de la cita de otra persona.
-            if nombre in ("crear_cita", "gestionar_cita"):
+            if nombre in ("crear_cita", "gestionar_cita", "registrar_contacto"):
                 argumentos["_sesion"] = session_id
 
-            # Antes de escribir nada en la agenda: ¿estos datos los dio el usuario?
+            # Antes de escribir nada en la agenda o leads: ¿estos datos los dio el usuario?
             if nombre == "crear_cita":
                 if (falta := datos_no_dichos(argumentos, texto_usuario)):
                     log.warning("crear_cita bloqueada: %s inventado (sesion %s)",
@@ -1204,6 +1349,26 @@ async def chat(request: Request):
                             "detalle": (f"NO se ha agendado nada. El usuario todavía no "
                                         f"te ha dado su {falta}. Pídeselo y no vuelvas "
                                         f"a llamar a esta herramienta hasta tenerlo."),
+                        }, ensure_ascii=False)})
+                    continue
+            if nombre == "registrar_contacto":
+                if (falta := datos_contacto_no_dichos(argumentos, texto_usuario)):
+                    log.warning("registrar_contacto bloqueada: %s inventado (sesion %s)",
+                                falta, session_id)
+                    await log_error("guardarail", 200,
+                                    f"el modelo intentó registrar lead con {falta} inventado",
+                                    session_id, request_id,
+                                    {"argumentos": {k: v for k, v in argumentos.items()
+                                                    if k != "_sesion"}})
+                    herramientas_usadas.append(nombre)
+                    payload["messages"].append({
+                        "role": "tool",
+                        "tool_call_id": llamada.get("id") or nombre,
+                        "name": nombre,
+                        "content": json.dumps({
+                            "error": "faltan_datos",
+                            "detalle": (f"NO se registró nada. El usuario todavía no "
+                                        f"te dio su {falta} real. Pídeselo primero."),
                         }, ensure_ascii=False)})
                     continue
 
@@ -1433,6 +1598,6 @@ async def chat(request: Request):
     }
     # "ui" es OPCIONAL y ADITIVO (Fase 15): un cliente que lo ignore sigue
     # funcionando, porque el texto de "reply" describe las mismas opciones.
-    if ui_payload:
-        cuerpo["ui"] = ui_payload
+    if ui_limpia := _filtrar_ui(ui_payload):
+        cuerpo["ui"] = ui_limpia
     return cuerpo

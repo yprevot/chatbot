@@ -31,6 +31,8 @@ def _schema_crear_cita() -> dict:
                            "description": "Momento exacto en ISO 8601, p. ej. 2026-09-11T10:00"},
                 k_cat: {"type": "string", "description": f"{voc['categoria'].capitalize()} de interés, si lo dijo"},
                 k_item: {"type": "string", "description": f"{voc['nombre'].capitalize()} de interés, si lo dijo"},
+                "personas": {"type": "integer", "description": "Número de personas o comensales, si aplica"},
+                "notas": {"type": "string", "description": "Preferencia o detalle adicional breve, si lo indicó"},
             },
             "required": ["nombre", "telefono", "inicio"],
         },
@@ -52,24 +54,33 @@ def _schema_crear_cita() -> dict:
                                      "dice 'mañana' o 'el jueves', conviértelo tú."},
             "dias": {"type": "integer", "description": "Cuántos días mirar (1-14)"},
             "hora": {"type": "string", "description": "Hora exacta HH:MM cuando el usuario la pide"},
+            "duracion_min": {"type": "integer", "description": "Duración en minutos si el servicio la especifica"},
         },
         "required": [],
     },
 })
-async def consultar_disponibilidad(desde=None, dias=None, hora=None):
-    params = {k: v for k, v in {"desde": desde, "dias": dias, "hora": hora}.items() if v is not None}
+async def consultar_disponibilidad(desde=None, dias=None, hora=None, duracion_min=None):
+    params = {k: v for k, v in
+              {"desde": desde, "dias": dias, "hora": hora,
+               "duracion_min": duracion_min}.items() if v is not None}
     return await pedir("GET", f"{BASE}/disponibilidad", params=params)
 
 
 @herramienta("crear_cita", "citas", _schema_crear_cita(), schema_fn=_schema_crear_cita)
 async def crear_cita(nombre, telefono, inicio, modelo=None, version=None,
-                     categoria=None, item=None, _sesion=None):
-    # `appointments` guarda los dos campos de detalle como modelo/version
-    # independientemente del giro del negocio (Fase 22 lo generalizará).
+                     categoria=None, item=None, duracion_min=None,
+                     personas=None, notas=None, _sesion=None):
     cat = modelo if modelo is not None else categoria
     nom = version if version is not None else item
-    cuerpo = {"nombre": nombre, "telefono": telefono, "inicio": inicio,
-              "modelo": cat, "version": nom, "session_id": _sesion}
+    dur = duracion_min if duracion_min is not None else _catalogo.duracion_para(cat, nom)
+    cuerpo: dict = {"nombre": nombre, "telefono": telefono, "inicio": inicio,
+                    "modelo": cat, "version": nom, "session_id": _sesion}
+    if dur is not None:
+        cuerpo["duracion_min"] = int(dur)
+    if personas is not None:
+        cuerpo["personas"] = int(personas)
+    if notas:
+        cuerpo["notas"] = str(notas)[:300]
     # Idempotencia: si el modelo reintenta, no se crean dos citas.
     clave = f"{_sesion}:{inicio}:{telefono}"
     return await pedir("POST", f"{BASE}/citas", json=cuerpo,

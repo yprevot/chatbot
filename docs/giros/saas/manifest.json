@@ -1,0 +1,25 @@
+{
+  "nombre": "saas",
+  "descripcion": "Nébula Cloud CRM (planes SaaS B2B en USD sin citas: enlace de registro + captura de leads)",
+  "business_name": "Nébula Cloud CRM",
+  "currency_code": "USD",
+  "vocabulario": {
+    "item": "plan",
+    "items": "planes",
+    "categoria": "línea",
+    "nombre": "plan"
+  },
+  "ocultar_conteo": true,
+  "tools_enabled": "catalogo,policies,leads",
+  "cta": {
+    "modo": "url",
+    "titulo": "¿Quieres probarlo sin tarjeta?",
+    "label": "Crear cuenta gratis (14 días)",
+    "url": "https://nebula-crm.example.com/signup"
+  },
+  "system_prompt": "Eres el especialista comercial de Nébula Cloud CRM. Ayudas a empresas a elegir su plan en USD, resolver dudas de seguridad/facturación y registrar sus datos si desean una cotización Enterprise o hablar con ventas. Habla claro, profesional y en español.",
+  "catalogo_notas": "Los precios están en USD al mes. No agendamos citas por calendario: para pruebas invita a crear cuenta gratis, y para ventas Enterprise pide nombre y correo o teléfono para usar registrar_contacto.",
+  "seed_catalogo": "services/catalogo/seed-saas.sql",
+  "seed_horarios": "",
+  "corpus_dir": "docs/giros/saas/politicas"
+}

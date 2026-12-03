@@ -101,16 +101,17 @@ Se levantan cuando `agencia` está incluido en `COMPOSE_PROFILES`. El bootstrap 
 ```bash
 make agencia-up        # inventario + citas + políticas (y su base)
 make agencia-seed      # esquema y datos de prueba
-make ingest-politicas  # indexa docs/politicas/ en el RAG
-make giro ARGS=clinica # cambia entre giros de ejemplo: agencia | clinica | restaurante
+make ingest-politicas  # indexa el corpus activo en el RAG
+make giro ARGS=clinica # cambia entre modelos declarativos: agencia | clinica | restaurante | saas
 make agencia-down      # párralos y observa cómo degrada el chat
 ```
 
 | Dominio | Qué resuelve | Cómo |
 |---|---|---|
-| `catalogo` | Qué unidades hay, de qué color y a qué precio | SQL. **No** usa RAG: 18 combinaciones no son un corpus |
-| `appointments` | Agendar, cancelar y reagendar | Huecos calculados; el doble-booking lo impide Postgres |
-| `policies` | Garantía, financiamiento, entregas | RAG con pgvector. El único sitio donde aplica |
+| `catalogo` | Ítems, planes, platillos o unidades físicas, atributos, variantes y CTA | SQL sobre `catalogo_item` + `existencias` opcionales |
+| `appointments` | Agendar, cancelar y reagendar (duración por servicio y doble turno opcional) | Solapes `[inicio, fin)` por capacidad en Postgres |
+| `policies` | Garantías, preparación médica, alergias, SLA o facturación | RAG con pgvector y cuarentena anti-inyección |
+| `leads` | Captura de prospectos (`registrar_contacto`) para giros sin agenda o venta consultiva | Tabla `chat_leads` en Postgres con idempotencia y retención |
 
 Apagar un dominio no rompe el chat: responde que ahora no puede consultarlo. Esa
 degradación es el criterio de aceptación de la Fase 13, no un efecto secundario.
@@ -214,6 +215,8 @@ se programa externamente; los respaldos cifrados tienen su propia conservación.
 Al reindexar políticas se retiran también los fragmentos de un corpus vacío.
 Los fragmentos retirados se copian a `ingesta_respaldos` en la misma transacción.
 
-El catálogo y la agenda admiten otros negocios, pero la conversación sigue
-configurada para la agencia Volkswagen. Las duraciones diferentes por servicio
-continúan siendo una ampliación pendiente; la agenda actual usa duración por día.
+La arquitectura permite cambiar de modelo de negocio sin tocar código mediante paquetes
+declarativos en `docs/giros/*/manifest.json` (`agencia`, `clinica`, `restaurante`, `saas`),
+incluyendo moneda configurable (`CURRENCY_CODE`), CTAs (`cita`, `url`, `lead`, `ninguno`),
+captura de prospectos (`chat_leads`), panel de administración dual (con o sin stock físico),
+doble turno horario y duración variable por servicio en la agenda.

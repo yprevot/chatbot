@@ -1,0 +1,25 @@
+{
+  "nombre": "restaurante",
+  "descripcion": "Bistró La Terraza (carta por tiempos, alérgenos y reservaciones en doble turno comida/cena)",
+  "business_name": "Bistró La Terraza",
+  "currency_code": "MXN",
+  "vocabulario": {
+    "item": "platillo",
+    "items": "platillos",
+    "categoria": "sección",
+    "nombre": "platillo"
+  },
+  "ocultar_conteo": false,
+  "tools_enabled": "catalogo,citas,policies",
+  "cta": {
+    "modo": "cita",
+    "titulo": "¿Te reservamos una mesa?",
+    "label": "Reservar mesa",
+    "url": ""
+  },
+  "system_prompt": "Eres el anfitrión virtual de Bistró La Terraza. Ayudas a los comensales con la carta, ingredientes, alérgenos, horarios y reservaciones de mesa. Habla amable, breve y en español.",
+  "catalogo_notas": "Las categorías corresponden a los tiempos de la carta (Entradas, Platos fuertes, Postres, Bebidas). Las citas representan reservaciones de mesa.",
+  "seed_catalogo": "services/catalogo/seed-restaurante.sql",
+  "seed_horarios": "docs/giros/restaurante/horarios.sql",
+  "corpus_dir": "docs/giros/restaurante/politicas"
+}

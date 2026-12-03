@@ -214,5 +214,56 @@ class NegocioGenerico(unittest.IsolatedAsyncioTestCase):
         app.tools.catalogo.fijar_perfil(restaurante, ttl=300)
         self.assertIn('Salmón a la parrilla', app.system_prompt('r1'))
         self.assertEqual(app.catalog_filters('¿Tienen risotto de hongos?'), {'nombre': 'Risotto de hongos'})
+    async def test_saas_usd_sin_citas_suprime_boton_cita_y_conserva_url(self):
+        saas = {
+            'vocabulario': {'item': 'plan', 'items': 'planes', 'categoria': 'línea', 'nombre': 'plan'},
+            'categorias': [{'categoria': 'CRM Ventas', 'nombres': ['Plan Growth']}],
+            'colores': [],
+        }
+        app.tools.catalogo.fijar_perfil(saas, ttl=300)
+        self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'catalogo,policies,leads', 'CURRENCY_CODE': 'USD'}))
+        # Si un servicio devolviera botón de agendar cita pero citas está apagado, se filtra:
+        self.assertIsNone(app._filtrar_ui({'type': 'acciones', 'opciones': [{'id': 'agendar', 'label': 'Agendar', 'valor': 'Quiero agendar una cita'}]}))
+        # En cambio, un enlace externo de SaaS sí se conserva:
+        ui_url = {'type': 'acciones', 'titulo': 'Prueba gratis',
+                  'opciones': [{'id': 'cta_url', 'label': 'Crear cuenta', 'url': 'https://nebula.example.com/signup'}]}
+        gateway = Gateway([calls('buscar_catalogo', {'nombre': 'Plan Growth'}), {'content': 'Cuesta $79 USD.'}])
+        self.ctx.enter_context(patch.object(app, 'http', gateway))
+        result = {
+            'respuesta_sugerida': 'Sí, tenemos Plan Growth disponible.',
+            'resultados': [{'categoria': 'CRM Ventas', 'nombre': 'Plan Growth',
+                            'precio_desde': 79, 'descripcion': 'Automatización y API REST',
+                            'atributos': {'usuarios_incluidos': 10}}],
+            'ui': ui_url,
+        }
+        tool = AsyncMock(return_value=(result, 'ok'))
+        self.ctx.enter_context(patch.object(app.tools, 'ejecutar', tool))
+        r = await app.chat(Request('¿Cuánto cuesta y qué incluye el Plan Growth?'))
+        self.assertIn('$79 USD', r['reply'])
+        self.assertIn('API REST', r['reply'])
+        self.assertEqual(r.get('ui'), ui_url)
+    async def test_leads_bloquea_contacto_inventado_y_acepta_real(self):
+        self.ctx.enter_context(patch.dict('os.environ', {'TOOLS_ENABLED': 'leads'}))
+        self.assertEqual(app.datos_contacto_no_dichos({'nombre': 'Ana', 'contacto': 'falso@empresa.com'}, 'Soy Ana'), 'contacto')
+        self.assertIsNone(app.datos_contacto_no_dichos({'nombre': 'Ana', 'contacto': 'ana@empresa.com'}, 'Soy Ana y mi correo es ana@empresa.com'))
+        # Si afirma registrar sin llamar a registrar_contacto, desmiente:
+        gateway = Gateway([{'content': 'Perfecto, hemos registrado tus datos y nuestro equipo se comunicará contigo.'}])
+        self.ctx.enter_context(patch.object(app, 'http', gateway))
+        r = await app.chat(Request('Quiero cotización Enterprise'))
+        self.assertIn('necesito que me compartas', r['reply'])
+    def test_duracion_por_servicio_se_propaga_a_cita(self):
+        con_dur = {
+            **self.BARBERIA,
+            'duraciones': [{'categoria': 'Color', 'nombre': 'Mechas', 'duracion_min': 150}],
+        }
+        app.tools.catalogo.fijar_perfil(con_dur, ttl=300)
+        accion, args = app.accion_cita(
+            'Soy Ana y mi teléfono es 5557701234. Confirmo el horario 2026-10-07T12:00',
+            ['Quiero cita para mechas'],
+            'qa',
+        )
+        self.assertEqual(accion, 'crear_cita')
+        self.assertEqual(args['item'], 'Mechas')
+        self.assertEqual(args['duracion_min'], 150)
 
 if __name__ == '__main__': unittest.main()

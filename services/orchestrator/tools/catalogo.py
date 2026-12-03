@@ -24,6 +24,9 @@ _PERFIL_VACIO: dict[str, Any] = {
     "categorias": [],
     "nombres": [],
     "colores": [],
+    "claves_existencias": [],
+    "duraciones": {},
+    "duraciones_nombre": {},
     "cargado": False,
 }
 
@@ -35,6 +38,9 @@ _PERFIL_DEFECTO: dict[str, Any] = {
     "nombres": list(VERSIONES),
     "colores": ["blanco", "negro", "gris", "azul", "rojo", "verde",
                 "plata", "amarillo", "naranja", "beige", "café"],
+    "claves_existencias": [],
+    "duraciones": {},
+    "duraciones_nombre": {},
     "cargado": False,
 }
 
@@ -66,14 +72,41 @@ def _normalizar_perfil(data: dict[str, Any]) -> dict[str, Any]:
                 vistos.add(n)
                 nombres.append(n)
     colores = [str(c).strip() for c in (data.get("colores") or []) if str(c).strip()]
+    claves_ex = [str(k).strip() for k in (data.get("claves_existencias") or []) if str(k).strip()]
+    duraciones: dict[tuple[str, str], int] = {}
+    por_nom: dict[str, set[int]] = {}
+    for d in data.get("duraciones") or []:
+        c_d = str(d.get("categoria") or "").strip()
+        n_d = str(d.get("nombre") or "").strip()
+        val = d.get("duracion_min")
+        if c_d and n_d and isinstance(val, int) and val > 0:
+            duraciones[(c_d.lower(), n_d.lower())] = val
+            por_nom.setdefault(n_d.lower(), set()).add(val)
+    duraciones_nombre = {k: next(iter(vs)) for k, vs in por_nom.items() if len(vs) == 1}
     return {
         "vocabulario": vocabulario,
         "mapa": mapa,
         "categorias": list(mapa.keys()),
         "nombres": nombres,
         "colores": colores,
+        "claves_existencias": claves_ex,
+        "duraciones": duraciones,
+        "duraciones_nombre": duraciones_nombre,
         "cargado": True,
     }
+
+
+def duracion_para(categoria: str | None = None, nombre: str | None = None,
+                  perfil: dict[str, Any] | None = None) -> int | None:
+    """Duración en minutos declarada para el servicio, o None si usa la del día."""
+    p = perfil or perfil_actual()
+    c = (categoria or "").strip().lower()
+    n = (nombre or "").strip().lower()
+    if c and n and (c, n) in p["duraciones"]:
+        return p["duraciones"][(c, n)]
+    if n and n in p["duraciones_nombre"]:
+        return p["duraciones_nombre"][n]
+    return None
 
 
 def fijar_perfil(data: dict[str, Any] | None, ttl: float | None = None) -> dict[str, Any]:
@@ -146,6 +179,12 @@ def _schema_buscar() -> dict[str, Any]:
     }
     if p["colores"]:
         props["color"] = {"type": "string", "description": "Color en español, p. ej. 'blanco'"}
+    if p["claves_existencias"]:
+        ej = ", ".join(p["claves_existencias"][:4])
+        props["variante"] = {
+            "type": "string",
+            "description": f"Atributo o variante (claves disponibles: {ej}), p. ej. 'talla:M' o 'anual'",
+        }
     props["precio_max"] = {"type": "number", "description": "Precio máximo"}
     return {
         "name": "buscar_catalogo",
@@ -182,11 +221,11 @@ def _schema_ficha() -> dict[str, Any]:
 
 @herramienta("buscar_catalogo", "catalogo", _schema_buscar(), schema_fn=_schema_buscar)
 async def buscar_catalogo(categoria=None, nombre=None, modelo=None, version=None,
-                          color=None, precio_max=None):
+                          color=None, variante=None, precio_max=None):
     cat = categoria if categoria is not None else modelo
     nom = nombre if nombre is not None else version
     params = {k: v for k, v in
-              {"categoria": cat, "nombre": nom, "color": color,
+              {"categoria": cat, "nombre": nom, "color": color, "variante": variante,
                "precio_max": precio_max}.items() if v is not None}
     return await pedir("GET", f"{BASE}/items", params=params)
 

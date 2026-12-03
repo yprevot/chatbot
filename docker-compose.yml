@@ -206,6 +206,7 @@ services:
       CHAT_SYSTEM_PROMPT: ${CHAT_SYSTEM_PROMPT}
       BUSINESS_NAME: ${BUSINESS_NAME:-}
       CATALOGO_NOTAS: ${CATALOGO_NOTAS:-}
+      CURRENCY_CODE: ${CURRENCY_CODE:-MXN}
       CHAT_HISTORY_TURNS: ${CHAT_HISTORY_TURNS}
       CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS}
       # S-g: limite por conversacion, ademas del de nginx por IP.
@@ -312,6 +313,10 @@ services:
       VOC_CATEGORIA: ${VOC_CATEGORIA:-modelo}
       VOC_NOMBRE: ${VOC_NOMBRE:-versión}
       OCULTAR_CONTEO: ${OCULTAR_CONTEO:-true}
+      CATALOGO_CTA_MODO: ${CATALOGO_CTA_MODO:-cita}
+      CATALOGO_CTA_TITULO: ${CATALOGO_CTA_TITULO:-}
+      CATALOGO_CTA_LABEL: ${CATALOGO_CTA_LABEL:-}
+      CATALOGO_CTA_URL: ${CATALOGO_CTA_URL:-}
       TZ: ${TZ}
     depends_on:
       agencia-db:
@@ -520,6 +525,12 @@ services:
       CHAT_DATABASE_URL: postgresql://chat_ro:${CHAT_RO_PASSWORD}@postgres:5432/${CHATBOT_DB_NAME}
       POLICIES_URL: ${POLICIES_URL}
       CORPUS_DIR: /corpus
+      BUSINESS_NAME: ${BUSINESS_NAME:-}
+      VOC_ITEM: ${VOC_ITEM:-vehículo}
+      VOC_ITEMS: ${VOC_ITEMS:-vehículos}
+      VOC_CATEGORIA: ${VOC_CATEGORIA:-modelo}
+      VOC_NOMBRE: ${VOC_NOMBRE:-versión}
+      CURRENCY_CODE: ${CURRENCY_CODE:-MXN}
       ADMIN_USER: ${ADMIN_USER}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       # S-i: forzar Secure en la cookie cuando el TLS lo termina un proxy por

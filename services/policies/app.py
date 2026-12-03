@@ -226,9 +226,10 @@ Sección: {fuente}
 Texto: {texto}
 
 Decide si un asesor podría usar ESE documento para contestar la consulta.
-Cuenta el tema, no las palabras: «dar de entrada» es el enganche, «cuándo me
-llega» es el plazo de entrega, «si se rompe el motor» es la garantía, «devolver
-el dinero» son las devoluciones.
+Cuenta el tema, no las palabras exactas: «dar de entrada» es el enganche,
+«cuándo me llega» es el plazo de entrega, «si falla o se rompe el motor» es la
+garantía, «devolver el dinero» son devoluciones o reembolsos, «pagar a plazos o
+en cuotas» son formas de pago, «llegar tarde o anular» es tolerancia y cancelación.
 
 Un documento que dice que algo NO se cubre o NO se puede hacer también responde
 la consulta: «no se aceptan devoluciones» contesta a «¿me devuelven el dinero?».

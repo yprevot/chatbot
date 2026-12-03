@@ -140,36 +140,74 @@ def test_cada_servicio_declara_su_duracion():
 
 
 @barberia
-@pytest.mark.xfail(
-    reason="F-c: la agenda usa una duración por DÍA (horario_config.duracion_min), "
-           "no la del servicio. Un corte de 30 min y unas mechas de 150 ocupan "
-           "el mismo hueco. Está documentado en PENDIENTE.md y previsto para la "
-           "Fase 22; esta prueba marca exactamente dónde duele.",
-    strict=True)
-def test_fc_la_agenda_deberia_respetar_la_duracion_del_servicio():
+def test_fc_la_agenda_respeta_la_duracion_del_servicio():
     """
-    LA LIMITACIÓN, escrita como prueba en vez de como nota.
+    F-c resuelto: `_huecos()` y `/citas` aceptan `duracion_min` por servicio y
+    comprueban solape real de intervalos `[inicio, fin)`.
 
-    `catalogo_item.duracion_min` dice que unas mechas duran 150 minutos, pero
-    `_huecos()` reparte el día en tramos de `horario_config.duracion_min` — una
-    sola cifra para todo el negocio. Resultado: la barbería ofrecería un hueco
-    de 60 minutos para un tinte de dos horas, y el cliente siguiente se
-    encontraría la silla ocupada.
-
-    Va como `xfail(strict=True)`: hoy tiene que fallar, y el día que alguien
-    implemente la duración por servicio esta prueba pasará y avisará —un xfail
-    que pasa es un error— de que hay que quitarle la marca. Es la diferencia
-    entre una limitación conocida y una limitación vigilada.
+    Unas mechas (150 min en el catálogo) reparten el día en bloques de 150 min y,
+    al agendarse, bloquean a ese profesional durante los 150 min completos frente
+    a servicios cortos (30 min).
     """
-    huecos = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true").get("huecos", [])
+    ficha = _get(f"{CAT}/ficha", categoria="Color")
+    mechas = next(r["duracion_min"] for r in ficha["resultados"] if r["nombre"] == "Mechas")
+    assert mechas == 150
+
+    huecos = _get(f"{CITAS}/disponibilidad", dias=7, detalle="true",
+                  duracion_min=mechas).get("huecos", [])
     assert len(huecos) >= 2, "hacen falta dos huecos para medir el paso"
 
-    from datetime import datetime
-    a = datetime.fromisoformat(huecos[0]["inicio"])
-    b = datetime.fromisoformat(huecos[1]["inicio"])
-    paso_min = abs((b - a).total_seconds()) / 60
-
-    mechas = 150   # lo que dice el catálogo
+    from datetime import datetime, timedelta
+    mismo_dia = [
+        (datetime.fromisoformat(h["inicio"]), datetime.fromisoformat(h["fin"]))
+        for h in huecos
+    ]
+    par = next(
+        ((a_ini, b_ini) for (a_ini, _), (b_ini, _) in zip(mismo_dia, mismo_dia[1:])
+         if a_ini.date() == b_ini.date()),
+        None,
+    )
+    assert par is not None, "no hubo dos huecos el mismo día para medir el paso"
+    paso_min = abs((par[1] - par[0]).total_seconds()) / 60
     assert paso_min == mechas, (
-        f"la agenda reparte el día en tramos de {paso_min:.0f} min para todos los "
-        f"servicios; unas mechas necesitan {mechas}")
+        f"la agenda repartió en tramos de {paso_min:.0f} min en vez de {mechas}")
+
+    # Además, reservar unas mechas de 150 min debe descontar capacidad en los
+    # tramos intermedios (+60 min) cuando otro cliente pide un corte de 30 min.
+    elegido = huecos[-1]["inicio"]
+    dia_elegido = elegido[:10]
+    intermedio = (datetime.fromisoformat(elegido) + timedelta(minutes=60)).strftime("%H:%M")
+    antes = _get(f"{CITAS}/disponibilidad", desde=dia_elegido, dias=1,
+                 hora=intermedio, duracion_min=30, detalle="true").get("huecos", [])
+    req = urllib.request.Request(
+        f"{CITAS}/citas",
+        data=json.dumps({
+            "nombre": "Prueba Duracion",
+            "telefono": "5551239876",
+            "inicio": elegido,
+            "categoria": "Color",
+            "servicio": "Mechas",
+            "duracion_min": mechas,
+            "session_id": "test-fc-duracion",
+        }).encode(),
+        headers={"Content-Type": "application/json", "Idempotency-Key": f"fc-{elegido}"},
+        method="POST",
+    )
+    creada = json.load(urllib.request.urlopen(req, timeout=30))
+    try:
+        assert creada["duracion_min"] == mechas
+        if antes:
+            despues = _get(f"{CITAS}/disponibilidad", desde=dia_elegido, dias=1,
+                           hora=intermedio, duracion_min=30, detalle="true").get("huecos", [])
+            libres_antes = antes[0]["libres"]
+            libres_despues = despues[0]["libres"] if despues else 0
+            assert libres_despues == libres_antes - 1, (
+                f"una cita de 150 min no bloqueó el tramo +60 min ({libres_antes} -> {libres_despues})")
+    finally:
+        req_del = urllib.request.Request(
+            f"{CITAS}/citas/{creada['codigo']}/cancelar",
+            data=json.dumps({"session_id": "test-fc-duracion", "motivo": "limpieza test"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(req_del, timeout=30)

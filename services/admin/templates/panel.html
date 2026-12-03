@@ -3,13 +3,18 @@
 {% block titulo %}Hoy{% endblock %}
 {% block cuerpo %}
 <h1>Hoy, {{ hoy.strftime('%d/%m/%Y') }}</h1>
-<p class="sub">Lo que necesitas ver al abrir la agencia.</p>
+<p class="sub">Resumen operativo de {{ negocio_nombre }}.</p>
 
 <div class="tarjetas">
   <div class="t"><div class="n">{{ de_hoy|length }}</div><div class="l">Citas de hoy</div></div>
   <div class="t"><div class="n">{{ proximas }}</div><div class="l">Citas próximas</div></div>
+  {% if stock.total > 0 %}
   <div class="t"><div class="n">{{ stock.disp }}</div><div class="l">Unidades disponibles</div></div>
   <div class="t"><div class="n">{{ stock.apart }}</div><div class="l">Apartadas</div></div>
+  {% else %}
+  <div class="t"><div class="n">{{ items_cat.activos }}</div><div class="l">{{ voc.items|capitalize }} activos</div></div>
+  <div class="t"><div class="n">{{ items_cat.total }}</div><div class="l">Total en catálogo</div></div>
+  {% endif %}
 </div>
 
 <h2>Citas de hoy</h2>

@@ -206,7 +206,8 @@
     // del widget y se lean como "puedes pulsar aqui", no como texto decorado.
     '.opts{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 12px;padding:0 2px}',
     '.opt{font:inherit;font-size:13.5px;font-weight:600;line-height:1.2;',
-      'padding:9px 14px;border-radius:999px;cursor:pointer;',
+      'padding:9px 14px;border-radius:999px;cursor:pointer;text-decoration:none;',
+      'display:inline-flex;align-items:center;',
       'border:1.5px solid var(--cw-cta);background:var(--cw-cta-weak);',
       'color:var(--cw-cta);',
       'transition:background .14s ease,color .14s ease,transform .08s ease}',
@@ -333,6 +334,16 @@
     }
     ui.opciones.slice(0, 12).forEach(function (o) {
       if (!o || !o.label) return;
+      if (o.url && /^https?:\/\//i.test(String(o.url))) {
+        var a = document.createElement('a');
+        a.className = 'opt';
+        a.href = String(o.url);
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = String(o.label);
+        box.appendChild(a);
+        return;
+      }
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'opt';
@@ -347,7 +358,7 @@
       });
       box.appendChild(b);
     });
-    if (!box.querySelector('button')) return;
+    if (!box.querySelector('button, a')) return;
     log.appendChild(box);
     scrollDown();
   }

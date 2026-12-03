@@ -39,6 +39,9 @@ jobs:
       - name: Generador de cadenas de proveedores (sin red)
         run: python3 scripts/tests/test_gen_llm_config.py
 
+      - name: Manifiestos declarativos de giros
+        run: python3 scripts/tests/test_giros_manifests.py
+
       - name: Sintaxis de los servicios Python
         run: |
           python3 -m compileall -q services/*/app.py services/orchestrator/tools/ \

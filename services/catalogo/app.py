@@ -145,6 +145,35 @@ def confirmar(campo: str, r: dict) -> dict:
     }
 
 
+def _cta_catalogo() -> tuple[dict | None, str]:
+    """CTA del catálogo según modelo de negocio: cita | url | lead | ninguno."""
+    modo = os.getenv("CATALOGO_CTA_MODO", "cita").strip().lower()
+    titulo = os.getenv("CATALOGO_CTA_TITULO", "").strip()
+    label = os.getenv("CATALOGO_CTA_LABEL", "").strip()
+    url = os.getenv("CATALOGO_CTA_URL", "").strip()
+    if modo == "ninguno":
+        return None, ""
+    if modo == "url" and url.startswith(("http://", "https://")):
+        return (
+            {"type": "acciones", "titulo": titulo or "¿Te interesa?",
+             "opciones": [{"id": "cta_url", "label": label or "Ver planes y registro", "url": url}]},
+            " Si le interesa avanzar, invítalo a usar el enlace que aparece debajo.",
+        )
+    if modo == "lead":
+        return (
+            {"type": "acciones", "titulo": titulo or "¿Quieres que te contactemos?",
+             "opciones": [{"id": "lead", "label": label or "Solicitar contacto",
+                           "valor": "Quiero que me contacten"}]},
+            " Termina ofreciéndole dejar sus datos para que un asesor lo contacte.",
+        )
+    return (
+        {"type": "acciones", "titulo": titulo or "¿Quieres verlo?",
+         "opciones": [{"id": "agendar", "label": label or "Agendar una cita",
+                       "valor": "Quiero agendar una cita"}]},
+        " Termina ofreciéndole agendar una cita.",
+    )
+
+
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
@@ -166,21 +195,35 @@ async def catalogo():
                WHERE atributos ? 'color' AND COALESCE(atributos->>'color', '') <> ''
                ORDER BY 1""")
         colores = [r["color"] for r in await cur_col.fetchall()]
+        cur_dur = await c.execute(
+            """SELECT categoria, nombre, duracion_min
+               FROM catalogo_item
+               WHERE activo AND duracion_min IS NOT NULL
+               ORDER BY orden, nombre""")
+        duraciones = await cur_dur.fetchall()
+        cur_keys = await c.execute(
+            """SELECT DISTINCT k
+               FROM existencias e, LATERAL jsonb_object_keys(e.atributos) AS k
+               WHERE k <> 'color' ORDER BY 1""")
+        claves_existencias = [r["k"] for r in await cur_keys.fetchall()]
     return {"vocabulario": {"item": V_ITEM, "items": V_ITEMS,
                             "categoria": V_CATEGORIA, "nombre": V_NOMBRE},
             "categorias": cats,
-            "colores": colores}
+            "colores": colores,
+            "duraciones": duraciones,
+            "claves_existencias": claves_existencias}
 
 
 @app.get("/items")
 async def items(categoria: str | None = None, nombre: str | None = None,
-                color: str | None = None, precio_max: float | None = Query(None, ge=0),
+                color: str | None = None, variante: str | None = None,
+                precio_max: float | None = Query(None, ge=0),
                 incluir_conteo: bool = False):
     """
     Disponibilidad, NO inventario. Una agencia no dice «tengo 4»: dice «sí, tenemos».
     Si el número no está en la respuesta, el modelo no puede soltarlo.
     """
-    categoria, nombre, color = map(limpio, (categoria, nombre, color))
+    categoria, nombre, color, variante = map(limpio, (categoria, nombre, color, variante))
 
     if categoria:
         r = await resolver(categoria, "categoria")
@@ -228,6 +271,26 @@ async def items(categoria: str | None = None, nombre: str | None = None,
         cond.append("EXISTS (SELECT 1 FROM existencias e WHERE e.item_id=d.id "
                     "AND e.estado='disponible' AND unaccent(lower(e.atributos->>'color')) "
                     "LIKE unaccent(lower(%s)))"); args.append(f"%{color}%")
+    if variante:
+        if ":" in variante:
+            vk, _, vv = variante.partition(":")
+            vk, vv = vk.strip(), vv.strip()
+            cond.append(
+                "(unaccent(lower(COALESCE(d.atributos->>%s, ''))) LIKE unaccent(lower(%s)) "
+                "OR EXISTS (SELECT 1 FROM existencias e WHERE e.item_id=d.id "
+                "AND e.estado='disponible' "
+                "AND unaccent(lower(COALESCE(e.atributos->>%s, ''))) LIKE unaccent(lower(%s))))"
+            )
+            args.extend([vk, f"%{vv}%", vk, f"%{vv}%"])
+        else:
+            cond.append(
+                "(EXISTS (SELECT 1 FROM jsonb_each_text(d.atributos) kv "
+                "WHERE unaccent(lower(kv.value)) LIKE unaccent(lower(%s))) "
+                "OR EXISTS (SELECT 1 FROM existencias e, jsonb_each_text(e.atributos) kv "
+                "WHERE e.item_id=d.id AND e.estado='disponible' "
+                "AND unaccent(lower(kv.value)) LIKE unaccent(lower(%s))))"
+            )
+            args.extend([f"%{variante}%", f"%{variante}%"])
     if precio_max:
         cond.append("d.precio_desde <= %s"); args.append(precio_max)
 
@@ -252,25 +315,26 @@ async def items(categoria: str | None = None, nombre: str | None = None,
             r["unidades_libres"] = f["unidades_libres"]
         resultados.append(r)
 
+    cta_ui, cta_nota = _cta_catalogo()
     if resultados:
-        que = " ".join(x for x in (categoria, nombre) if x) or f"lo que buscaba"
-        return {
+        que = " ".join(x for x in (categoria, nombre) if x) or "lo que buscaba"
+        res_ok: dict = {
             "disponible": True,
             "respuesta_sugerida": f"Sí, tenemos {que} disponible" +
                                   ("s" if len(resultados) > 1 else "") + ".",
             "resultados": resultados,
-            "nota": ("HAY DISPONIBILIDAD. Empieza copiando 'respuesta_sugerida' tal cual, "
-                     "añade colores y precio si vienen a cuento, y termina ofreciéndole "
-                     "agendar una cita. Si preguntó cuántos, la respuesta sigue siendo "
+            "nota": ("HAY DISPONIBILIDAD. Empieza copiando 'respuesta_sugerida' tal cual "
+                     "y añade detalles o precio si vienen a cuento." + cta_nota +
+                     " Si preguntó cuántos, la respuesta sigue siendo "
                      "'respuesta_sugerida': el número no se da."),
-            "ui": {"type": "acciones", "titulo": "¿Quieres verlo?",
-                   "opciones": [{"id": "agendar", "label": "Agendar una cita",
-                                 "valor": "Quiero agendar una cita"}]},
         }
+        if cta_ui:
+            res_ok["ui"] = cta_ui
+        return res_ok
 
     salida = {"disponible": False, "resultados": [],
               "nota": "No hay disponibilidad con esos criterios."}
-    if (color or precio_max) and (categoria or nombre):
+    if (color or variante or precio_max) and (categoria or nombre):
         base, bargs = ["d.disponible"], []
         if categoria:
             base.append("d.categoria = %s"); bargs.append(categoria)
@@ -283,17 +347,16 @@ async def items(categoria: str | None = None, nombre: str | None = None,
                 FROM disponibilidad_item d LEFT JOIN LATERAL unnest(d.colores) AS x ON true
                 WHERE {' AND '.join(base)}""", bargs)
             b = await cur.fetchone()
-        if b and b["n"]:
+        if b and b["n"] and color_pedido:
             que = " ".join(x for x in (categoria, nombre) if x)
             salida["en_otros_colores"] = b["colores"]
             salida["respuesta_sugerida"] = (
                 f"En {color_pedido} no lo tenemos ahora mismo, pero sí tenemos {que} "
                 f"disponible en {', '.join(b['colores'] or [])}.")
-            salida["nota"] = ("Empieza copiando 'respuesta_sugerida' y ofrécele agendar una "
-                              "cita. No digas que no tenemos el producto, y no des cifras.")
-            salida["ui"] = {"type": "acciones", "titulo": "¿Quieres verlo?",
-                            "opciones": [{"id": "agendar", "label": "Agendar una cita",
-                                          "valor": "Quiero agendar una cita"}]}
+            salida["nota"] = ("Empieza copiando 'respuesta_sugerida'." + cta_nota +
+                              " No digas que no tenemos el producto, y no des cifras.")
+            if cta_ui:
+                salida["ui"] = cta_ui
     return salida
 
 

@@ -1,23 +1,31 @@
 {% extends "base.html" %}
 {% set pagina = 'alias' %}
-{% block titulo %}Nombres{% endblock %}
+{% block titulo %}Nombres y sinónimos{% endblock %}
 {% block cuerpo %}
-<h1>Cómo escribe la gente los modelos</h1>
-<p class="sub">Para que el chatbot entienda un nombre mal escrito y pregunte si se refiere al correcto.</p>
+<h1>Sinónimos y variantes de escritura</h1>
+<p class="sub">Para que el chatbot reconozca cómo escribe la gente cada {{ voc.categoria }} o {{ voc.nombre }} y confirme cuando haya duda.</p>
 
 <div class="aviso nota">
-  Si un cliente escribió algo que el chatbot no entendió, añádelo aquí y a la siguiente
-  ya lo reconocerá. Taos, Tiguan y Touareg se confunden constantemente, y confundirlos
-  le hace perder el viaje a un cliente.
+  Si un cliente escribió un término coloquial o con error ortográfico que el chatbot no reconoció,
+  añádelo aquí y quedará activo en la siguiente consulta.
 </div>
 
 <h2>Añadir</h2>
 <div class="caja" style="padding:15px">
   <form class="enlinea" method="post" action="/alias">
-    <input type="text" name="alias" class="medio" placeholder="tigan, toureg, yeta…" required>
+    <input type="text" name="alias" class="medio" placeholder="sinónimo o variante…" required>
     <span class="ayuda" style="margin:0">se refiere a</span>
     <select name="modelo_id">
-      {% for m in modelos %}<option value="{{ m.id }}">{{ m.nombre }}</option>{% endfor %}
+      {% if categorias %}
+      <optgroup label="{{ voc.categoria|capitalize }}">
+        {% for c in categorias %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}
+      </optgroup>
+      {% endif %}
+      {% if nombres %}
+      <optgroup label="{{ voc.nombre|capitalize }}">
+        {% for n in nombres %}<option value="{{ n.id }}">{{ n.nombre }}</option>{% endfor %}
+      </optgroup>
+      {% endif %}
     </select>
     <button type="submit">Añadir</button>
   </form>
@@ -30,12 +38,13 @@
 <div class="caja">
   <div class="desliza">
   <table data-tabla data-tabla-pagina="20">
-    <thead><tr><th>Lo que escribe el cliente</th><th>Se interpreta como</th><th data-no-orden></th></tr></thead>
+    <thead><tr><th>Lo que escribe el cliente</th><th>Se interpreta como</th><th>Tipo</th><th data-no-orden></th></tr></thead>
     <tbody>
       {% for a in alias %}
       <tr>
         <td><code>{{ a.alias }}</code></td>
         <td><strong>{{ a.modelo }}</strong></td>
+        <td><span class="ayuda">{{ voc.categoria if a.tipo=='categoria' else voc.nombre }}</span></td>
         <td><button class="peligro" type="submit" form="a{{ loop.index }}"
                     onclick="return confirm('¿Quitar «{{ a.alias }}»? El chatbot dejará de reconocerlo.')">Quitar</button></td>
       </tr>

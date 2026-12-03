@@ -65,6 +65,14 @@ ALTER TABLE horario_config DROP CONSTRAINT IF EXISTS horario_config_asesores_che
 ALTER TABLE horario_config ADD  CONSTRAINT horario_config_asesores_check
   CHECK (asesores BETWEEN 0 AND 20);
 
+-- Segundo tramo opcional por dia (ej. restaurante con comida y cena, o clinica
+-- con horario partido) y campos genericos en citas (personas, notas).
+ALTER TABLE horario_config ADD COLUMN IF NOT EXISTS apertura_2 TIME;
+ALTER TABLE horario_config ADD COLUMN IF NOT EXISTS cierre_2   TIME;
+ALTER TABLE citas ADD COLUMN IF NOT EXISTS personas SMALLINT
+  CHECK (personas IS NULL OR personas BETWEEN 1 AND 100);
+ALTER TABLE citas ADD COLUMN IF NOT EXISTS notas TEXT;
+
 -- Horario por defecto: lunes a viernes 9-19, sabado 10-14, domingo cerrado.
 INSERT INTO horario_config (dia_semana, abierto, apertura, cierre, duracion_min, asesores)
 VALUES (0, false, '00:00', '00:00', 60, 0),

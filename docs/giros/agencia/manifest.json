@@ -1,0 +1,25 @@
+{
+  "nombre": "agencia",
+  "descripcion": "Agencia automotriz Volkswagen (inventario físico con VIN/colores y citas; por defecto)",
+  "business_name": "la agencia",
+  "currency_code": "MXN",
+  "vocabulario": {
+    "item": "vehículo",
+    "items": "vehículos",
+    "categoria": "modelo",
+    "nombre": "versión"
+  },
+  "ocultar_conteo": true,
+  "tools_enabled": "catalogo,citas,policies",
+  "cta": {
+    "modo": "cita",
+    "titulo": "¿Quieres verlo?",
+    "label": "Agendar una cita",
+    "url": ""
+  },
+  "system_prompt": "Eres el asistente de la agencia. Respondes dudas sobre vehículos disponibles, financiamiento, garantías y citas. Habla claro y en español.",
+  "catalogo_notas": "",
+  "seed_catalogo": "services/catalogo/seed.sql",
+  "seed_horarios": "docs/giros/agencia/horarios.sql",
+  "corpus_dir": "docs/politicas"
+}

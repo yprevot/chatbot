@@ -283,8 +283,28 @@ async def guardas(request: Request, call_next):
 DIAS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"]
 
 
+def _contexto_negocio() -> dict[str, Any]:
+    raw_biz = (os.getenv("BUSINESS_NAME") or "").strip()
+    if not raw_biz or raw_biz.lower() in ("la agencia", "el negocio"):
+        etiqueta_biz = raw_biz.capitalize() if raw_biz else "Catálogo"
+    else:
+        etiqueta_biz = raw_biz
+    return {
+        "negocio_nombre": etiqueta_biz,
+        "moneda": (os.getenv("CURRENCY_CODE") or "MXN").strip().upper(),
+        "voc": {
+            "item": (os.getenv("VOC_ITEM") or "vehículo").strip(),
+            "items": (os.getenv("VOC_ITEMS") or "vehículos").strip(),
+            "categoria": (os.getenv("VOC_CATEGORIA") or "modelo").strip(),
+            "nombre": (os.getenv("VOC_NOMBRE") or "versión").strip(),
+        },
+    }
+
+
 def render(plantilla: str, request: Request | None = None, **ctx) -> HTMLResponse:
     ctx.setdefault("hoy", datetime.now(TZ))
+    for k, v in _contexto_negocio().items():
+        ctx.setdefault(k, v)
     if request is not None:
         ctx.setdefault("yo", getattr(request.state, "usuario", None))
     return HTMLResponse(JINJA.get_template(plantilla).render(**ctx))
@@ -418,7 +438,13 @@ async def panel(request: Request):
                       count(*) AS total
                FROM existencias""")
         stock = await cur.fetchone()
-    return render("panel.html", request, de_hoy=de_hoy, proximas=proximas, stock=stock,
+        cur = await c.execute(
+            """SELECT count(*) FILTER (WHERE activo) AS activos,
+                      count(*) AS total
+               FROM catalogo_item""")
+        items_cat = await cur.fetchone()
+    return render("panel.html", request, de_hoy=de_hoy, proximas=proximas,
+                  stock=stock, items_cat=items_cat,
                   ok=request.query_params.get("ok"), err=request.query_params.get("err"))
 
 
@@ -472,7 +498,8 @@ async def ver_horarios(request: Request):
 @app.post("/horarios/{dia}")
 async def editar_horario(request: Request, dia: int,
                          abierto: str = Form("no"), apertura: str = Form("09:00"),
-                         cierre: str = Form("19:00"), duracion_min: int = Form(60),
+                         cierre: str = Form("19:00"), apertura_2: str = Form(""),
+                         cierre_2: str = Form(""), duracion_min: int = Form(60),
                          asesores: int = Form(2)):
     if not 0 <= dia <= 6:
         return volver("/horarios", err="Día inválido")
@@ -480,19 +507,31 @@ async def editar_horario(request: Request, dia: int,
         return volver("/horarios", err="Las horas van en formato HH:MM")
     if apertura >= cierre and abierto == "si":
         return volver("/horarios", err="La hora de cierre debe ser posterior a la de apertura")
+    ap2_raw, ci2_raw = apertura_2.strip(), cierre_2.strip()
+    ap2, ci2 = None, None
+    if ap2_raw or ci2_raw:
+        if not (valid_time(ap2_raw) and valid_time(ci2_raw)):
+            return volver("/horarios", err="El segundo turno requiere ambas horas en formato HH:MM")
+        if ap2_raw >= ci2_raw or (abierto == "si" and cierre > ap2_raw):
+            return volver("/horarios", err="El segundo turno debe empezar después del primero y cerrar más tarde")
+        ap2, ci2 = ap2_raw, ci2_raw
     duracion_min = max(15, min(240, duracion_min))
     asesores = max(0, min(20, asesores))
 
     async with citas.connection() as c:
+        await c.execute("ALTER TABLE horario_config ADD COLUMN IF NOT EXISTS apertura_2 TIME")
+        await c.execute("ALTER TABLE horario_config ADD COLUMN IF NOT EXISTS cierre_2 TIME")
         cur = await c.execute("SELECT * FROM horario_config WHERE dia_semana=%s", (dia,))
         antes = await cur.fetchone()
         await c.execute(
             """UPDATE horario_config
-               SET abierto=%s, apertura=%s, cierre=%s, duracion_min=%s, asesores=%s
+               SET abierto=%s, apertura=%s, cierre=%s, apertura_2=%s, cierre_2=%s,
+                   duracion_min=%s, asesores=%s
                WHERE dia_semana=%s""",
-            (abierto == "si", apertura, cierre, duracion_min, asesores, dia))
+            (abierto == "si", apertura, cierre, ap2, ci2, duracion_min, asesores, dia))
     await auditar(citas, request, "horario.editar", DIAS[dia], antes,
                   {"abierto": abierto == "si", "apertura": apertura, "cierre": cierre,
+                   "apertura_2": ap2, "cierre_2": ci2,
                    "duracion_min": duracion_min, "asesores": asesores})
     return volver("/horarios", f"{DIAS[dia]} actualizado")
 
@@ -551,7 +590,8 @@ async def ver_inventario(request: Request, modelo: str = "", estado: str = ""):
         cur = await c.execute(f"""
             SELECT e.id, e.referencia AS vin,
                    e.atributos->>'color' AS color,
-                   (e.atributos->>'anio')::int AS anio,
+                   CASE WHEN (e.atributos->>'anio') ~ '^[0-9]+$'
+                        THEN (e.atributos->>'anio')::int END AS anio,
                    e.precio, e.estado, e.ubicacion,
                    i.categoria AS modelo, i.nombre AS version
             FROM existencias e
@@ -559,19 +599,116 @@ async def ver_inventario(request: Request, modelo: str = "", estado: str = ""):
             {where}
             ORDER BY i.orden, i.nombre, e.precio LIMIT 300""", args)
         unidades = await cur.fetchall()
-        cur = await c.execute("SELECT DISTINCT categoria AS nombre FROM catalogo_item WHERE activo ORDER BY categoria")
+        cur = await c.execute("SELECT DISTINCT categoria AS nombre FROM catalogo_item ORDER BY categoria")
         modelos = [r["nombre"] for r in await cur.fetchall()]
         cur = await c.execute("""
-            SELECT i.categoria AS modelo, i.nombre AS version,
+            SELECT i.id, i.sku, i.categoria AS modelo, i.nombre AS version,
+                   i.precio_desde, i.precio_hasta, i.duracion_min, i.activo,
                    count(e.id) FILTER (WHERE e.estado='disponible') AS disponibles,
                    count(e.id) AS total
             FROM catalogo_item i LEFT JOIN existencias e ON e.item_id = i.id
-            WHERE i.activo
-            GROUP BY i.categoria, i.nombre, i.orden ORDER BY i.orden, i.nombre""")
+            GROUP BY i.id, i.sku, i.categoria, i.nombre, i.precio_desde,
+                     i.precio_hasta, i.duracion_min, i.activo, i.orden
+            ORDER BY i.activo DESC, i.orden, i.categoria, i.nombre""")
         resumen = await cur.fetchall()
     return render("inventario.html", request, unidades=unidades, modelos=modelos, resumen=resumen,
                   f_modelo=modelo, f_estado=estado, estados=ESTADOS,
                   ok=request.query_params.get("ok"), err=request.query_params.get("err"))
+
+
+def _parse_precio_opcional(raw: str) -> tuple[bool, float | None]:
+    txt = (raw or "").replace(",", "").replace("$", "").strip()
+    if not txt:
+        return True, None
+    try:
+        v = round(float(txt), 2)
+    except ValueError:
+        return False, None
+    if not (0 <= v < 100_000_000):
+        return False, None
+    return True, v
+
+
+def _parse_duracion_opcional(raw: str) -> tuple[bool, int | None]:
+    txt = (raw or "").strip()
+    if not txt:
+        return True, None
+    try:
+        d = int(txt)
+    except ValueError:
+        return False, None
+    if not (5 <= d <= 480):
+        return False, None
+    return True, d
+
+
+@app.post("/inventario/items")
+async def crear_item_catalogo(request: Request, categoria: str = Form(...),
+                              nombre: str = Form(...), precio_desde: str = Form(""),
+                              precio_hasta: str = Form(""), duracion_min: str = Form(""),
+                              descripcion: str = Form("")):
+    cat = categoria.strip()[:80]
+    nom = nombre.strip()[:120]
+    if len(cat) < 2 or len(nom) < 2:
+        return volver("/inventario", err="Categoría y nombre necesitan al menos 2 caracteres")
+    ok_d, p_desde = _parse_precio_opcional(precio_desde)
+    ok_h, p_hasta = _parse_precio_opcional(precio_hasta)
+    ok_dur, dur = _parse_duracion_opcional(duracion_min)
+    if not (ok_d and ok_h):
+        return volver("/inventario", err="Precio inválido o fuera de rango")
+    if not ok_dur:
+        return volver("/inventario", err="La duración debe estar entre 5 y 480 minutos (o vacía)")
+    if p_desde is not None and p_hasta is None:
+        p_hasta = p_desde
+    if p_desde is not None and p_hasta is not None and p_hasta < p_desde:
+        return volver("/inventario", err="El precio máximo no puede ser menor al precio inicial")
+
+    async with inv.connection() as c:
+        try:
+            await c.execute(
+                """INSERT INTO catalogo_item
+                     (categoria, nombre, descripcion, precio_desde, precio_hasta, duracion_min, activo)
+                   VALUES (%s, %s, %s, %s, %s, %s, true)""",
+                (cat, nom, descripcion.strip()[:500] or None, p_desde, p_hasta, dur))
+        except Exception:  # noqa: BLE001
+            return volver("/inventario", err=f"Ya existe '{cat} · {nom}'")
+    await auditar(inv, request, "item.crear", f"{cat}:{nom}", None,
+                  {"precio_desde": p_desde, "precio_hasta": p_hasta, "duracion_min": dur})
+    return volver("/inventario", f"'{cat} · {nom}' añadido al catálogo")
+
+
+@app.post("/inventario/items/{item_id}")
+async def editar_item_catalogo(request: Request, item_id: int, activo: str = Form("si"),
+                               precio_desde: str = Form(""), precio_hasta: str = Form(""),
+                               duracion_min: str = Form("")):
+    ok_d, p_desde = _parse_precio_opcional(precio_desde)
+    ok_h, p_hasta = _parse_precio_opcional(precio_hasta)
+    ok_dur, dur = _parse_duracion_opcional(duracion_min)
+    if not (ok_d and ok_h):
+        return volver("/inventario", err="Precio inválido o fuera de rango")
+    if not ok_dur:
+        return volver("/inventario", err="La duración debe estar entre 5 y 480 minutos (o vacía)")
+    if p_desde is not None and p_hasta is None:
+        p_hasta = p_desde
+    if p_desde is not None and p_hasta is not None and p_hasta < p_desde:
+        return volver("/inventario", err="El precio máximo no puede ser menor al precio inicial")
+    act = activo == "si"
+
+    async with inv.connection() as c:
+        cur = await c.execute("SELECT * FROM catalogo_item WHERE id=%s", (item_id,))
+        antes = await cur.fetchone()
+        if not antes:
+            return volver("/inventario", err="Ese ítem no existe")
+        await c.execute(
+            """UPDATE catalogo_item
+               SET activo=%s, precio_desde=%s, precio_hasta=%s, duracion_min=%s
+               WHERE id=%s""",
+            (act, p_desde, p_hasta, dur, item_id))
+    await auditar(inv, request, "item.editar", f"{antes['categoria']}:{antes['nombre']}",
+                  {"activo": antes["activo"], "precio_desde": antes["precio_desde"],
+                   "precio_hasta": antes["precio_hasta"], "duracion_min": antes["duracion_min"]},
+                  {"activo": act, "precio_desde": p_desde, "precio_hasta": p_hasta, "duracion_min": dur})
+    return volver("/inventario", f"'{antes['categoria']} · {antes['nombre']}' actualizado")
 
 
 @app.post("/inventario/{uid}")
@@ -604,17 +741,22 @@ async def editar_unidad(request: Request, uid: int, estado: str = Form(...),
     return volver("/inventario", f"{antes['referencia']} actualizado")
 
 
-# ── Alias de modelo ─────────────────────────────────────────────────────────
+# ── Alias de categoria y nombre ─────────────────────────────────────────────
 @app.get("/alias")
 async def ver_alias(request: Request):
     async with inv.connection() as c:
         cur = await c.execute("""
-            SELECT alias, destino AS modelo FROM item_alias
-            WHERE tipo='categoria' ORDER BY destino, alias""")
+            SELECT alias, destino AS modelo, tipo FROM item_alias
+            ORDER BY tipo, destino, alias""")
         alias = await cur.fetchall()
-        cur = await c.execute("SELECT DISTINCT categoria AS id, categoria AS nombre FROM catalogo_item WHERE activo ORDER BY categoria")
-        modelos = await cur.fetchall()
-    return render("alias.html", request, alias=alias, modelos=modelos,
+        cur = await c.execute("SELECT DISTINCT categoria AS nombre FROM catalogo_item WHERE activo ORDER BY categoria")
+        cats = [{"id": f"categoria:{r['nombre']}", "nombre": r["nombre"], "tipo": "categoria"}
+                for r in await cur.fetchall()]
+        cur = await c.execute("SELECT DISTINCT nombre FROM catalogo_item WHERE activo ORDER BY nombre")
+        noms = [{"id": f"nombre:{r['nombre']}", "nombre": r["nombre"], "tipo": "nombre"}
+                for r in await cur.fetchall()]
+    return render("alias.html", request, alias=alias, categorias=cats, nombres=noms,
+                  modelos=cats + noms,
                   ok=request.query_params.get("ok"), err=request.query_params.get("err"))
 
 
@@ -625,20 +767,34 @@ async def crear_alias(request: Request, alias: str = Form(...), modelo_id: str =
     a = re.sub(r"[^0-9a-záéíóúüñ ._-]", "", alias.strip().lower())[:40]
     if len(a) < 2:
         return volver("/alias", err="El alias necesita al menos 2 caracteres")
+    raw = str(modelo_id).strip()
+    if raw.startswith("nombre:"):
+        tipo, buscado = "nombre", raw.split(":", 1)[1]
+    elif raw.startswith("categoria:"):
+        tipo, buscado = "categoria", raw.split(":", 1)[1]
+    else:
+        # Retrocompatibilidad directa con llamadas que envian el nombre sin prefijo.
+        tipo, buscado = "categoria", raw
+    col = "nombre" if tipo == "nombre" else "categoria"
     async with inv.connection() as c:
         cur = await c.execute(
-            "SELECT DISTINCT categoria AS nombre FROM catalogo_item WHERE categoria=%s",
-            (str(modelo_id),))
+            f"SELECT DISTINCT {col} AS nombre FROM catalogo_item WHERE {col}=%s",
+            (buscado,))
         m = await cur.fetchone()
+        if not m and ":" not in raw:
+            cur = await c.execute(
+                "SELECT DISTINCT nombre FROM catalogo_item WHERE nombre=%s", (buscado,))
+            if (m := await cur.fetchone()):
+                tipo = "nombre"
         if not m:
-            return volver("/alias", err="Categoría inválida")
+            return volver("/alias", err="Destino inválido")
         cur = await c.execute("SELECT 1 FROM item_alias WHERE alias=%s", (a,))
         if await cur.fetchone():
             return volver("/alias", err=f"'{a}' ya está registrado")
         await c.execute(
-            "INSERT INTO item_alias (alias, destino, tipo) VALUES (%s,%s,'categoria')",
-            (a, m["nombre"]))
-    await auditar(inv, request, "alias.crear", a, None, {"modelo": m["nombre"]})
+            "INSERT INTO item_alias (alias, destino, tipo) VALUES (%s,%s,%s)",
+            (a, m["nombre"], tipo))
+    await auditar(inv, request, "alias.crear", a, None, {"destino": m["nombre"], "tipo": tipo})
     return volver("/alias", f"'{a}' se reconocerá como {m['nombre']}")
 
 
@@ -738,6 +894,54 @@ async def guardar_politica(request: Request, nombre: str, contenido: str = Form(
         log.error("reindexado fallido: %s", exc)
         return volver("/politicas", err=f"{nombre} se guardó, pero el reindexado falló. "
                                         f"Ejecuta: make ingest-politicas")
+
+
+@app.post("/politicas")
+async def crear_politica(request: Request, nombre_nuevo: str = Form(...)):
+    limpio_n = (nombre_nuevo or "").strip()
+    if limpio_n and not limpio_n.endswith(".md"):
+        limpio_n += ".md"
+    if not re.fullmatch(r"[0-9A-Za-z._-]+\.md", limpio_n) or limpio_n.startswith("."):
+        return volver("/politicas", err="Usa solo letras, números, puntos o guiones (ej. envios.md)")
+    CORPUS.mkdir(parents=True, exist_ok=True)
+    p = (CORPUS / limpio_n).resolve()
+    if p.parent != CORPUS.resolve():
+        return volver("/politicas", err="Nombre de documento no válido")
+    if p.exists():
+        return volver(f"/politicas?f={limpio_n}", err=f"'{limpio_n}' ya existe")
+    titulo = limpio_n[:-3].replace("-", " ").replace("_", " ").capitalize()
+    inicial = f"# {titulo}\n\n## Información general\nEscribe aquí las condiciones o respuestas frecuentes.\n"
+    try:
+        p.write_text(inicial, encoding="utf-8")
+    except OSError as exc:
+        return volver("/politicas", err=f"No se pudo crear el archivo: {exc}")
+    await auditar(inv, request, "politica.crear", limpio_n, None, _texto_auditado(inicial))
+    try:
+        await http.post(f"{POLICIES_URL}/ingesta")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reindexado tras crear política falló: %s", exc)
+    return RedirectResponse(f"/politicas?f={urllib.parse.quote(limpio_n)}&ok="
+                            + urllib.parse.quote(f"{limpio_n} creado"), status_code=303)
+
+
+@app.post("/politicas/{nombre}/borrar")
+async def borrar_politica(request: Request, nombre: str):
+    p = fichero_valido(nombre)
+    if p is None:
+        return volver("/politicas", err="Documento no válido")
+    antes = p.read_text(encoding="utf-8")
+    # Regla 1: el contenido íntegro queda respaldado en admin_log antes de borrar,
+    # y el servicio policies respalda los fragmentos en ingesta_respaldos.
+    await auditar(inv, request, "politica.borrar", nombre, _texto_auditado(antes), None)
+    try:
+        p.unlink()
+    except OSError as exc:
+        return volver("/politicas", err=f"No se pudo borrar {nombre}: {exc}")
+    try:
+        await http.post(f"{POLICIES_URL}/ingesta")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reindexado tras borrar política falló: %s", exc)
+    return volver("/politicas", f"{nombre} eliminado y retirado del índice")
 
 
 @app.post("/politicas/reindexar")
